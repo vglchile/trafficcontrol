@@ -24,6 +24,9 @@
 name: Build ATS 9
 
 on:
+  push:
+    branches:
+    - 'upgrade/ats**'
   workflow_dispatch:
 
 permissions:
@@ -101,37 +104,38 @@ jobs:
         rpm_file="$(ls rpms/trafficserver-*.rpm | head -n1)"
         bash .github/scripts/test_ats_rpm.sh "$rpm_file" ${{ matrix.test_args }}
 
-  release:
-    name: Publish release
-    needs: test
-    runs-on: ubuntu-latest
+  # Release job disabled while testing builds. Uncomment to publish releases.
+  # release:
+  #   name: Publish release
+  #   needs: test
+  #   runs-on: ubuntu-latest
 
-    steps:
-    - name: Download RPMs
-      uses: actions/download-artifact@v4
-      with:
-        pattern: ats9-el*
-        path: rpms
-        merge-multiple: true
+  #   steps:
+  #   - name: Download RPMs
+  #     uses: actions/download-artifact@v4
+  #     with:
+  #       pattern: ats9-el*
+  #       path: rpms
+  #       merge-multiple: true
 
-    - name: Release metadata
-      id: meta
-      run: |
-        ls -l rpms/
-        rpm_name="$(basename "$(ls rpms/trafficserver-*.el8*.rpm | head -n1)")"
-        ats_version="$(echo "$rpm_name" | sed -E 's/^trafficserver-([^-]+)-.*/\1/')"
-        echo "version=$ats_version" >> "$GITHUB_OUTPUT"
-        echo "tag=ats-${ats_version}-$(date +"%Y.%m.%d.%H%M")" >> "$GITHUB_OUTPUT"
+  #   - name: Release metadata
+  #     id: meta
+  #     run: |
+  #       ls -l rpms/
+  #       rpm_name="$(basename "$(ls rpms/trafficserver-*.el8*.rpm | head -n1)")"
+  #       ats_version="$(echo "$rpm_name" | sed -E 's/^trafficserver-([^-]+)-.*/\1/')"
+  #       echo "version=$ats_version" >> "$GITHUB_OUTPUT"
+  #       echo "tag=ats-${ats_version}-$(date +"%Y.%m.%d.%H%M")" >> "$GITHUB_OUTPUT"
 
-    - name: Publish Release
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: ${{ steps.meta.outputs.tag }}
-        name: ATS ${{ steps.meta.outputs.version }} (EL8/EL9) ${{ steps.meta.outputs.tag }}
-        body: |
-          Apache Traffic Server ${{ steps.meta.outputs.version }} RPMs built from `${{ github.sha }}`.
-          - `.el8` RPM: Rocky/RHEL 8, system OpenSSL.
-          - `.el9` RPM: Rocky/RHEL 9, bundles OpenSSL 1.1.1 in `/opt/trafficserver/openssl`.
-          Both were install-tested on fresh Rocky Linux 8 / 9 containers.
-        files: rpms/*.rpm
-        fail_on_unmatched_files: true
+  #   - name: Publish Release
+  #     uses: softprops/action-gh-release@v2
+  #     with:
+  #       tag_name: ${{ steps.meta.outputs.tag }}
+  #       name: ATS ${{ steps.meta.outputs.version }} (EL8/EL9) ${{ steps.meta.outputs.tag }}
+  #       body: |
+  #         Apache Traffic Server ${{ steps.meta.outputs.version }} RPMs built from `${{ github.sha }}`.
+  #         - `.el8` RPM: Rocky/RHEL 8, system OpenSSL.
+  #         - `.el9` RPM: Rocky/RHEL 9, bundles OpenSSL 1.1.1 in `/opt/trafficserver/openssl`.
+  #         Both were install-tested on fresh Rocky Linux 8 / 9 containers.
+  #       files: rpms/*.rpm
+  #       fail_on_unmatched_files: true
