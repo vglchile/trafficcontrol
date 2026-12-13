@@ -35,7 +35,12 @@ RUN if [[ ${RHEL_VERSION%%.*} -ge 9 ]]; then \
 		yum install -y deltarpm centos-release-scl-rh; \
 		yum-config-manager --enable rhel-server-rhscl-7-rpms; \
 	fi && \
-	rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-* && \
+	for key in /etc/pki/rpm-gpg/RPM-GPG-KEY-*; do \
+		case "$key" in \
+			*PQC*) echo "Skipping post-quantum key (unsupported V6 format): $key";; \
+			*) rpm --import "$key";; \
+		esac; \
+	done && \
 	rpm --import "https://dl.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-${RHEL_VERSION%%.*}" && \
 	yum -y clean all && \
 	yum -y update ca-certificates && \
