@@ -30,6 +30,18 @@ setowner() {
 }
 trap 'exit_code=$?; setowner /rpmbuilddir/RPMS/x86_64 /rpmbuilddir/RPMS/x86_64; exit $exit_code' EXIT;
 
+# --bundle_openssl (EL9): build against the OpenSSL bundled in /opt/trafficserver/openssl.
+# Any other argument keeps the historical behaviour (spec default: system OpenSSL).
+for arg in "$@"; do
+	case "$arg" in
+		--bundle_openssl) rpmbuild_openssl="--with openssl_included" ;;
+	esac
+done
+
+# The source checkout is owned by the host user; newer git (EL9) refuses to read
+# it from the spec's git describe calls unless it is marked safe.
+git config --global --add safe.directory '*'
+
 mkdir /opt/build
 
 # Patch astats in so that it builds in-tree.

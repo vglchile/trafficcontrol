@@ -25,7 +25,10 @@ ARG RHEL_VERSION=8
 MAINTAINER dev@trafficcontrol.apache.org
 
 ### Common for all sub-component builds
-RUN if [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
+RUN if [[ ${RHEL_VERSION%%.*} -ge 9 ]]; then \
+		yum install -y 'dnf-command(config-manager)'; \
+		yum config-manager --set-enabled crb; \
+	elif [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
 		yum install -y 'dnf-command(config-manager)'; \
 		yum config-manager --set-enabled powertools; \
 	else \
@@ -49,7 +52,19 @@ ARG RHEL_VERSION=8
 # Makes RHEL_VERSION accessible to CMD
 ENV RHEL_VERSION="$RHEL_VERSION"
 
-RUN if [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
+# EL9: there is no gcc-toolset-9, so the system gcc is used. curl-minimal is already
+# installed in the base image. perl is required to build the bundled OpenSSL 1.1.1 below.
+RUN if [[ ${RHEL_VERSION%%.*} -ge 9 ]]; then \
+		os_pkgs=( \
+			brotli \
+			brotli-devel \
+			jansson \
+			jansson-devel \
+			libmaxminddb \
+			libmaxminddb-devel \
+			perl \
+			python3-pip); \
+	elif [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
 		os_pkgs=( \
 			brotli \
 			brotli-devel \
@@ -102,10 +117,31 @@ RUN if [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
 		zlib-devel \
 	&& yum clean all
 RUN	pip3 install --user Sphinx
+# ATS 9.1.x does not officially support OpenSSL 3 (EL9 system OpenSSL), so on EL9
+# bundle OpenSSL 1.1.1 into /opt/trafficserver/openssl (packaged by the spec's
+# openssl_included path). EL7/EL8 builds are unaffected.
+ARG OPENSSL_VERSION=1.1.1w \
+    OPENSSL_SHA256=cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8
+RUN if [[ ${RHEL_VERSION%%.*} -ge 9 ]]; then \
+		set -e; \
+		cd /tmp && \
+		curl -fsSL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/OpenSSL_${OPENSSL_VERSION//./_}/openssl-${OPENSSL_VERSION}.tar.gz" && \
+		echo "${OPENSSL_SHA256}  openssl.tar.gz" | sha256sum -c - && \
+		tar xzf openssl.tar.gz && \
+		cd "openssl-${OPENSSL_VERSION}" && \
+		./config --prefix=/opt/trafficserver/openssl --openssldir=/opt/trafficserver/openssl \
+			--libdir=lib shared -Wl,-rpath,/opt/trafficserver/openssl/lib && \
+		make -j"$(nproc)" && \
+		make install_sw && \
+		cd / && rm -rf /tmp/openssl*; \
+	fi
 COPY	run.sh /run.sh
 COPY	trafficserver.spec /rpmbuilddir/SPECS/trafficserver.spec
 RUN	/usr/sbin/useradd -u 176 -r ats -s /sbin/nologin -d /
-CMD if [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
+CMD if [[ ${RHEL_VERSION%%.*} -ge 9 ]]; then \
+		set -o pipefail; ./run.sh --bundle_openssl 2>&1 | tee /rpmbuilddir/RPMS/build-trafficserver.log; \
+		exit $?; \
+	elif [[ ${RHEL_VERSION%%.*} -ge 8 ]]; then \
 		os_toolset=gcc-toolset-9; \
 		openssl_included='--without_openssl'; \
 	else \

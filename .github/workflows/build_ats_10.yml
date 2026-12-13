@@ -1,0 +1,170 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Builds the latest Apache Traffic Server 10.x release (or the version given
+# as input) for EL8 and EL9 with the traffic_server/_tsb10 builder, including
+# the astats_over_http plugin, test-installs each RPM on a fresh Rocky Linux
+# 8 / 9 container, and publishes them as a release.
+
+name: Build ATS 10
+
+on:
+  workflow_dispatch:
+    inputs:
+      ats_version:
+        description: "ATS 10 version to build, e.g. 10.2.1 (blank = latest 10.x release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+
+  resolve:
+    name: Resolve ATS version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+    - name: Find ATS 10 version
+      id: version
+      env:
+        REQUESTED: ${{ inputs.ats_version }}
+      run: |
+        tags="$(git ls-remote --tags https://github.com/apache/trafficserver 'refs/tags/10.*' |
+          awk '{print $2}' | sed -e 's#^refs/tags/##' -e 's/\^{}$//' |
+          grep -E '^10\.[0-9]+\.[0-9]+$' | sort -uV)"
+        if [ -n "$REQUESTED" ]; then
+          if ! grep -qxF "$REQUESTED" <<<"$tags"; then
+            echo "::error::$REQUESTED is not an ATS 10.x release tag. Available: $(echo $tags)"
+            exit 1
+          fi
+          version="$REQUESTED"
+        else
+          version="$(tail -n1 <<<"$tags")"
+        fi
+        [ -n "$version" ] || { echo "::error::No ATS 10.x release found"; exit 1; }
+        echo "Building ATS $version"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ATS ${{ needs.resolve.outputs.version }} (EL${{ matrix.el }})
+    needs: resolve
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        el: [8, 9]
+    env:
+      ATS_VERSION: ${{ needs.resolve.outputs.version }}
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Fetch ATS source
+      run: |
+        # Full commit history (no blobs) is needed for the RPM Epoch/Version (git describe/rev-list).
+        git clone --filter=blob:none --branch "$ATS_VERSION" https://github.com/apache/trafficserver traffic_server/_tsb10/src/ats
+        git -C traffic_server/_tsb10/src/ats describe --long
+
+    - name: Build builder image
+      run: docker build --build-arg RHEL_VERSION=${{ matrix.el }} -t ats10_build:el${{ matrix.el }} traffic_server/_tsb10
+
+    - name: Build ATS RPM
+      run: |
+        mkdir -p dist
+        docker run --rm \
+          -e TC_COMMIT="$(git rev-parse --short=8 HEAD)" \
+          -v "$PWD/traffic_server/_tsb10/src/ats:/rpmbuilddir/SOURCES/src:z" \
+          -v "$PWD/traffic_server/plugins/astats_over_http:/opt/src/astats_over_http:ro,z" \
+          -v "$PWD/dist:/rpmbuilddir/RPMS/x86_64:z" \
+          ats10_build:el${{ matrix.el }}
+        ls -l dist/
+        ls dist/trafficserver-*.el${{ matrix.el }}*.rpm
+
+    - name: Upload RPM
+      uses: actions/upload-artifact@v4
+      with:
+        name: ats10-el${{ matrix.el }}
+        path: dist/trafficserver-*.rpm
+        if-no-files-found: error
+
+  test:
+    name: Install test (EL${{ matrix.el }})
+    needs: build
+    runs-on: ubuntu-latest
+    container: rockylinux:${{ matrix.el }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        el: [8, 9]
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Download RPM
+      uses: actions/download-artifact@v4
+      with:
+        name: ats10-el${{ matrix.el }}
+        path: rpms
+
+    - name: Install and run
+      run: |
+        rpm_file="$(ls rpms/trafficserver-*.rpm | head -n1)"
+        bash .github/scripts/test_ats_rpm.sh "$rpm_file"
+
+  release:
+    name: Publish release
+    needs: [resolve, test]
+    runs-on: ubuntu-latest
+    env:
+      ATS_VERSION: ${{ needs.resolve.outputs.version }}
+
+    steps:
+    - name: Download RPMs
+      uses: actions/download-artifact@v4
+      with:
+        pattern: ats10-el*
+        path: rpms
+        merge-multiple: true
+
+    - name: Release metadata
+      id: meta
+      run: |
+        ls -l rpms/
+        echo "tag=ats-${ATS_VERSION}-$(date +"%Y.%m.%d.%H%M")" >> "$GITHUB_OUTPUT"
+
+    - name: Publish Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ steps.meta.outputs.tag }}
+        name: ATS ${{ env.ATS_VERSION }} (EL8/EL9) ${{ steps.meta.outputs.tag }}
+        body: |
+          Apache Traffic Server ${{ env.ATS_VERSION }} RPMs (with astats_over_http) built from `${{ github.sha }}`.
+          - `.el8` RPM: Rocky/RHEL 8.
+          - `.el9` RPM: Rocky/RHEL 9.
+          Both were install-tested on fresh Rocky Linux 8 / 9 containers.
+          Note: ATS 10 uses `records.yaml` instead of `records.config` and has no `traffic_manager`.
+        files: rpms/*.rpm
+        fail_on_unmatched_files: true

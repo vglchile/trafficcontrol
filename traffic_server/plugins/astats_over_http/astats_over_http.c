@@ -40,6 +40,17 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+/*
+ * ATS 10+ only ships a C++ plugin API, so there this file is compiled as C++
+ * (see traffic_server/_tsb10/build.sh). TSDebug() was removed in ATS 10 in
+ * favour of DbgCtl/Dbg(); map it so the rest of the file stays unchanged.
+ */
+#if defined(__cplusplus) && defined(TS_VERSION_MAJOR) && TS_VERSION_MAJOR >= 10
+static DbgCtl astats_dbg_ctl{"astats_over_http"};
+#undef TSDebug
+#define TSDebug(tag, ...) Dbg(astats_dbg_ctl, __VA_ARGS__)
+#endif
+
 typedef enum {
 	JSON_OUTPUT,
 	CSV_OUTPUT
@@ -251,7 +262,7 @@ stats_process_read(TSCont contp, TSEvent event, stats_state *my_state) {
 
 static void
 json_out_stat(TSRecordType rec_type, void *edata, int registered, const char *name, TSRecordDataType data_type, TSRecordData *datum) {
-	stats_state *my_state = edata;
+	stats_state *my_state = (stats_state *) edata;
 	int found = 0;
 	int i;
 
@@ -284,7 +295,7 @@ json_out_stat(TSRecordType rec_type, void *edata, int registered, const char *na
 
 static void
 csv_out_stat(TSRecordType rec_type, void *edata, int registered, const char *name, TSRecordDataType data_type, TSRecordData *datum) {
-	stats_state *my_state = edata;
+	stats_state *my_state = (stats_state *) edata;
 	int found = 0;
 	int i;
 
@@ -315,7 +326,7 @@ csv_out_stat(TSRecordType rec_type, void *edata, int registered, const char *nam
 	}
 }
 
-static char * getFile(char *filename, char *buffer, int bufferSize) {
+static char * getFile(const char *filename, char *buffer, int bufferSize) {
 	TSFile f= 0;
 	size_t s = 0;
 
@@ -497,7 +508,7 @@ static void stats_process_write(TSCont contp, TSEvent event, stats_state *my_sta
 }
 
 static int stats_dostuff(TSCont contp, TSEvent event, void *edata) {
-	stats_state *my_state = TSContDataGet(contp);
+	stats_state *my_state = (stats_state *) TSContDataGet(contp);
 	if (event == TS_EVENT_NET_ACCEPT) {
 		my_state->net_vc = (TSVConn) edata;
 		stats_process_accept(contp, my_state);
@@ -519,6 +530,11 @@ static int astats_origin(TSCont cont, TSEvent event, void *edata) {
 	TSMBuffer reqp;
 	TSMLoc hdr_loc = NULL, url_loc = NULL, accept_field = NULL;
 	TSEvent reenable = TS_EVENT_HTTP_CONTINUE;
+	int path_len = 0;
+	const char* path = NULL;
+	const struct sockaddr *addr = NULL;
+	int query_len = 0;
+	char *query = NULL;
 	config = get_config(cont);
 
 	TSDebug(PLUGIN_TAG, "in the read stuff");
@@ -529,8 +545,7 @@ static int astats_origin(TSCont cont, TSEvent event, void *edata) {
 	if (TSHttpHdrUrlGet(reqp, hdr_loc, &url_loc) != TS_SUCCESS)
 		goto cleanup;
 
-	int path_len = 0;
-	const char* path = TSUrlPathGet(reqp,url_loc,&path_len);
+	path = TSUrlPathGet(reqp,url_loc,&path_len);
 	TSDebug(PLUGIN_TAG,"Path: %.*s",path_len,path);
 	TSDebug(PLUGIN_TAG,"Path: %.*s",path_len,path);
 
@@ -538,7 +553,7 @@ static int astats_origin(TSCont cont, TSEvent event, void *edata) {
 		goto notforme;
 	}
 
-	const struct sockaddr *addr = TSHttpTxnClientAddrGet(txnp);
+	addr = TSHttpTxnClientAddrGet(txnp);
 	if(!is_ip_allowed(config, addr)) {
 		TSDebug(PLUGIN_TAG, "not right ip");
 		TSHttpTxnStatusSet(txnp, TS_HTTP_STATUS_FORBIDDEN);
@@ -546,8 +561,7 @@ static int astats_origin(TSCont cont, TSEvent event, void *edata) {
 		goto notforme;
 	}
 
-	int query_len;
-	char *query = (char*)TSUrlHttpQueryGet(reqp,url_loc,&query_len);
+	query = (char*)TSUrlHttpQueryGet(reqp,url_loc,&query_len);
 	TSDebug(PLUGIN_TAG,"query: %.*s",query_len,query);
 
 	TSSkipRemappingSet(txnp,1); //not strictly necessary, but speed is everything these days
@@ -709,7 +723,7 @@ static void parseIps(config_t* config, char* ipStr) {
 
 	if(!ipStr) {
 	    config->ipCount = 1;
-	    ip = config->allowIps = TSmalloc(sizeof(struct in_addr) + 1);
+	    ip = config->allowIps = (char *) TSmalloc(sizeof(struct in_addr) + 1);
             inet_pton(AF_INET, DEFAULT_IP, ip);
             ip[4] = 32;
 	    return;
@@ -723,7 +737,7 @@ static void parseIps(config_t* config, char* ipStr) {
 	if(!config->ipCount) {
 		return;
 	}
-	config->allowIps = TSmalloc(5*config->ipCount); // 4 bytes for ip + 1 for bit mask
+	config->allowIps = (char *) TSmalloc(5*config->ipCount); // 4 bytes for ip + 1 for bit mask
 	strcpy(buffer, ipStr);
 	p = buffer;
 	i = 0;
@@ -759,7 +773,7 @@ static void parseIps6(config_t* config, char* ipStr) {
 
 	if(!ipStr) {
 		config->ip6Count = 1;
-		ip = config->allowIps6 = TSmalloc(sizeof(struct in6_addr) + 1);
+		ip = config->allowIps6 = (char *) TSmalloc(sizeof(struct in6_addr) + 1);
 		inet_pton(AF_INET6, DEFAULT_IP6, ip);
 		ip[sizeof(struct in6_addr)] = 128;
 		return;
@@ -774,7 +788,7 @@ static void parseIps6(config_t* config, char* ipStr) {
 		return;
 	}
 
-	config->allowIps6 = TSmalloc((sizeof(struct in6_addr) + 1)*config->ip6Count); // 16 bytes for ip + 1 for bit mask
+	config->allowIps6 = (char *) TSmalloc((sizeof(struct in6_addr) + 1)*config->ip6Count); // 16 bytes for ip + 1 for bit mask
 	strcpy(buffer, ipStr);
 	p = buffer;
 	i = 0;
@@ -930,7 +944,7 @@ static void load_config_file(config_holder_t *config_holder) {
 }
 static config_holder_t* new_config_holder(const char* path) {
 	char default_config_file[1024];
-	config_holder_t* config_holder = TSmalloc(sizeof(config_holder_t));
+	config_holder_t* config_holder = (config_holder_t *) TSmalloc(sizeof(config_holder_t));
 	config_holder->config_path = 0;
 	config_holder->config = 0;
 	config_holder->last_load = 0;
@@ -941,7 +955,7 @@ static config_holder_t* new_config_holder(const char* path) {
 	} else {
 		/* Default config file of plugins/cacheurl.config */
 		//		sprintf(default_config_file, "%s/astats.config", TSPluginDirGet());
-		sprintf(default_config_file, "%s/"DEFAULT_CONFIG_NAME, TSConfigDirGet());
+		sprintf(default_config_file, "%s/" DEFAULT_CONFIG_NAME, TSConfigDirGet());
 		config_holder->config_path = nstr(default_config_file);
 	}
 	load_config_file(config_holder);
