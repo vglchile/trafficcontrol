@@ -116,6 +116,15 @@
       "profiles": [
         "ATS_EDGE_TIER_CACHE"
       ]
+    },
+    {
+      "configFile": "logging.yaml",
+      "name": "location",
+      "value": "/opt/trafficserver/etc/trafficserver",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE_TIER_CACHE"
+      ]
     }
   ],
   "traffic_ops_url": "https://to.ci.t3c.invalid",

@@ -118,7 +118,7 @@ func MakeLoggingDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommen
 }
 
 func MakeLoggingDotYAML(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
-	opts := &atscfg.LoggingDotYAMLOpts{HdrComment: hdrCommentTxt}
+	opts := &atscfg.LoggingDotYAMLOpts{HdrComment: hdrCommentTxt, InstalledATSMajorVersion: cfg.InstalledATSMajorVersion}
 	return atscfg.MakeLoggingDotYAML(toData.Server, toData.ServerParams, opts)
 }
 
@@ -144,6 +144,8 @@ func MakeSSLServerNameYAML(toData *t3cutil.ConfigData, fileName string, hdrComme
 }
 
 func MakeSNIDotYAML(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
+	// The version warnings are not returned, because MakeConfigFilesList already logged them.
+	atsMajorVersion, _ := atscfg.ATSMajorVersionWithInstalled(toData.ServerParams, cfg.InstalledATSMajorVersion)
 	return atscfg.MakeSNIDotYAML(
 		toData.Server,
 		toData.DeliveryServices,
@@ -160,6 +162,7 @@ func MakeSNIDotYAML(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt s
 			VerboseComments:    true, // TODO add a CLI flag
 			DefaultTLSVersions: cfg.DefaultTLSVersions,
 			DefaultEnableH2:    cfg.DefaultEnableH2,
+			ATSMajorVersion:    atsMajorVersion,
 		},
 	)
 }
@@ -187,8 +190,9 @@ func MakeParentDotConfig(toData *t3cutil.ConfigData, fileName string, hdrComment
 		toData.DeliveryServiceServers,
 		toData.CDN,
 		&atscfg.ParentConfigOpts{
-			HdrComment:  hdrCommentTxt,
-			AddComments: cfg.ParentComments, // TODO add a CLI flag?
+			HdrComment:               hdrCommentTxt,
+			AddComments:              cfg.ParentComments, // TODO add a CLI flag?
+			InstalledATSMajorVersion: cfg.InstalledATSMajorVersion,
 		},
 	)
 }
@@ -229,7 +233,7 @@ func MakeRegexRevalidateDotConfig(toData *t3cutil.ConfigData, fileName string, h
 }
 
 func MakeRemapDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
-	opts := &atscfg.RemapDotConfigOpts{HdrComment: hdrCommentTxt}
+	opts := &atscfg.RemapDotConfigOpts{HdrComment: hdrCommentTxt, InstalledATSMajorVersion: cfg.InstalledATSMajorVersion}
 	return atscfg.MakeRemapDotConfig(
 		toData.Server,
 		toData.DeliveryServices,
@@ -267,7 +271,7 @@ func MakeVolumeDotConfig(toData *t3cutil.ConfigData, fileName string, hdrComment
 }
 
 func MakeHeaderRewrite(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
-	opts := &atscfg.HeaderRewriteDotConfigOpts{HdrComment: hdrCommentTxt}
+	opts := &atscfg.HeaderRewriteDotConfigOpts{HdrComment: hdrCommentTxt, InstalledATSMajorVersion: cfg.InstalledATSMajorVersion}
 	return atscfg.MakeHeaderRewriteDotConfig(
 		fileName,
 		toData.DeliveryServices,

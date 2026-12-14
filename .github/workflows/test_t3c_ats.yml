@@ -24,6 +24,8 @@
 #    .github/scripts/test_t3c_ats.sh checks that t3c-generate makes the right records file
 #    (records.yaml for ATS 10, records.config for ATS 9) from the fixture in
 #    cache-config/testing/t3c-generate, and that the real traffic_server starts on it.
+#  - In two more containers (EL8 / EL9), .github/scripts/test_t3c_ats_upgrade.sh runs t3c across an
+#    in-place ATS 9 -> ATS 10 upgrade, with the RPMs, as t3c-apply does when the Profile moves to ATS 10.
 
 name: Test t3c on ATS
 
@@ -35,6 +37,7 @@ on:
       - 'lib/go-atscfg/**'
       - '.github/workflows/test_t3c_ats.yml'
       - '.github/scripts/test_t3c_ats.sh'
+      - '.github/scripts/test_t3c_ats_upgrade.sh'
       - '.github/scripts/check_t3c_records.py'
   push:
     branches:
@@ -51,6 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
+      upgrade_matrix: ${{ steps.resolve.outputs.upgrade_matrix }}
 
     steps:
     - name: Find the ATS 9 and ATS 10 RPMs
@@ -84,6 +88,17 @@ jobs:
 
         echo "${matrix}" | jq -r '.include[] | "ATS \(.ats) on EL\(.el): release \(.tag), \(.name)"'
         echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+
+        # For the upgrade test: per EL version, the ATS 9 RPM to start from and the ATS 10 RPM to upgrade to.
+        upgrade_matrix="$(jq -c '
+          .include as $all
+          | {include: [
+              ("8", "9") as $el
+              | ($all | map(select(.el == $el and .ats == "9")) | first) as $from
+              | ($all | map(select(.el == $el and .ats == "10")) | first) as $to
+              | {el: $el, from_tag: $from.tag, from_url: $from.url, to_tag: $to.tag, to_url: $to.url}
+            ]}' <<<"${matrix}")"
+        echo "upgrade_matrix=${upgrade_matrix}" >> "${GITHUB_OUTPUT}"
 
   build-t3c:
     name: Build t3c
@@ -154,7 +169,7 @@ jobs:
       run: |
         go test -mod=vendor ./cache-config/t3cutil/ ./cache-config/t3c-generate/...
         # lib/go-atscfg has older tests which already fail (ip_allow, parent, remap), so only run the records and meta ones.
-        go test -mod=vendor ./lib/go-atscfg/ -run 'RecordsDotYAML|RecordsYAML|RecordsDotConfig|ATSUses|RequiredFiles|ConfigFilesList|MakeMetaConfig' -v
+        go test -mod=vendor ./lib/go-atscfg/ -run 'RecordsDotYAML|RecordsYAML|RecordsDotConfig|ATSUses|ATSMajorVersionWithInstalled|RequiredFiles|ConfigFilesList|MakeMetaConfig|LoggingDotYAML|SNIDotYAML' -v
 
     - name: go vet
       run: go vet -mod=vendor ./lib/go-atscfg/ ./cache-config/t3cutil/ ./cache-config/t3c-generate/... ./cache-config/t3c-apply/torequest/
@@ -163,9 +178,16 @@ jobs:
       run: |
         # Only the files this work added or changed which were already gofmt-clean.
         unformatted="$(gofmt -l \
+          lib/go-atscfg/atsversion.go \
+          lib/go-atscfg/atsversion_test.go \
+          lib/go-atscfg/loggingdotyaml.go \
           lib/go-atscfg/meta.go \
+          lib/go-atscfg/parentdotconfig.go \
           lib/go-atscfg/recordsdotyaml.go \
           lib/go-atscfg/recordsdotyaml_test.go \
+          lib/go-atscfg/remapdotconfig.go \
+          lib/go-atscfg/snidotyaml.go \
+          lib/go-atscfg/snidotyaml_test.go \
           cache-config/t3cutil/atsversion.go \
           cache-config/t3cutil/atsversion_test.go \
           cache-config/t3c-generate/cfgfile/all.go \
@@ -231,3 +253,50 @@ jobs:
 
     - name: Test t3c
       run: bash .github/scripts/test_t3c_ats.sh
+
+  # An in-place ATS 9 -> ATS 10 upgrade on one host, as t3c-apply does when the Profile moves to ATS 10.
+  upgrade:
+    name: Upgrade ATS 9 to ATS 10 on EL${{ matrix.el }}
+    needs: [resolve, build-t3c]
+    runs-on: ubuntu-latest
+    container: rockylinux:${{ matrix.el }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.upgrade_matrix) }}
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Download the t3c binaries
+      uses: actions/download-artifact@v4
+      with:
+        name: t3c-bin
+        path: t3c-bin
+
+    - name: Deploy t3c
+      run: |
+        install -m 0755 t3c-bin/* /usr/bin/
+        ls -l /usr/bin/t3c*
+
+    - name: Install the tools the test needs
+      run: |
+        dnf install -y 'dnf-command(config-manager)' epel-release
+        if [ "${{ matrix.el }}" -ge 9 ]; then
+          dnf config-manager --set-enabled crb
+        else
+          dnf config-manager --set-enabled powertools
+        fi
+        # No 'curl': both images already have the command (EL9 has curl-minimal, which conflicts with the curl package).
+        dnf install -y jq python3 python3-pyyaml git
+
+    - name: Test t3c across the upgrade
+      env:
+        FROM_URL: ${{ matrix.from_url }}
+        FROM_TAG: ${{ matrix.from_tag }}
+        TO_URL: ${{ matrix.to_url }}
+        TO_TAG: ${{ matrix.to_tag }}
+      run: bash .github/scripts/test_t3c_ats_upgrade.sh

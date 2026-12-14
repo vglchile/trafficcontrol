@@ -37,6 +37,11 @@ type LoggingDotYAMLOpts struct {
 	// This should be the text desired, without comment syntax (like # or //). The file's comment syntax will be added.
 	// To omit the header comment, pass the empty string.
 	HdrComment string
+
+	// InstalledATSMajorVersion is the major version of the ATS installed on the host the file is
+	// generated for, or 0 if it isn't known. If it is known, it is used instead of the version of the
+	// Profile's 'package' 'trafficserver' Parameter, with a warning if they differ. See ATSMajorVersionWithInstalled.
+	InstalledATSMajorVersion int
 }
 
 func MakeLoggingDotYAML(
@@ -59,7 +64,7 @@ func MakeLoggingDotYAML(
 
 	hdr := makeHdrComment(opts.HdrComment)
 
-	version, vWarn := getATSMajorVersion(serverParams)
+	version, vWarn := ATSMajorVersionWithInstalled(serverParams, opts.InstalledATSMajorVersion)
 	warnings = append(warnings, vWarn...)
 	// note we use the same const as logs.xml - this isn't necessarily a requirement, and we may want to make separate variables in the future.
 	maxLogObjects := MaxLogObjects

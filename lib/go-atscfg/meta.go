@@ -89,6 +89,13 @@ func MakeConfigFilesList(
 		warnings = append(warnings, recordsWarn)
 	}
 
+	// The files the server needs are those of the installed ATS, if it's known, even if the Profile
+	// Parameter is missing or says something else.
+	filesATSMajorVer, filesVerWarn := atsMajorVersionWithInstalled(atsMajorVer, opt.InstalledATSMajorVersion)
+	if filesVerWarn != "" {
+		warnings = append(warnings, filesVerWarn)
+	}
+
 	tmURL, tmReverseProxyURL := getTOURLAndReverseProxy(globalParams)
 	if tmURL == "" {
 		warnings = append(warnings, "global tm.url parameter missing or empty! Setting empty in meta config!")
@@ -159,7 +166,7 @@ locationParamsFor:
 		configFiles = append(configFiles, atsCfg)
 	}
 
-	configFiles, configDirWarns, err := addMetaObjConfigDir(configFiles, configDir, server, tmURL, tmReverseProxyURL, locationParams, uriSignedDSes, dses, cacheGroupArr, topologies, atsMajorVer, recordsYAML)
+	configFiles, configDirWarns, err := addMetaObjConfigDir(configFiles, configDir, server, tmURL, tmReverseProxyURL, locationParams, uriSignedDSes, dses, cacheGroupArr, topologies, filesATSMajorVer, recordsYAML)
 	warnings = append(warnings, configDirWarns...)
 	return configFiles, warnings, err
 }

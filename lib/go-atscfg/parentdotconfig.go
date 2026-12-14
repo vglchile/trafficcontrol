@@ -79,6 +79,11 @@ type ParentConfigOpts struct {
 	// This should be the text desired, without comment syntax (like # or //). The file's comment syntax will be added.
 	// To omit the header comment, pass the empty string.
 	HdrComment string
+
+	// InstalledATSMajorVersion is the major version of the ATS installed on the host the file is
+	// generated for, or 0 if it isn't known. If it is known, it is used instead of the version of the
+	// Profile's 'package' 'trafficserver' Parameter, with a warning if they differ. See ATSMajorVersionWithInstalled.
+	InstalledATSMajorVersion int
 }
 
 func MakeParentDotConfig(
@@ -112,7 +117,7 @@ func MakeParentDotConfig(
 		return Cfg{}, makeErr(warnings, "server TCPPort missing")
 	}
 
-	atsMajorVer, verWarns := getATSMajorVersion(tcServerParams)
+	atsMajorVer, verWarns := ATSMajorVersionWithInstalled(tcServerParams, opt.InstalledATSMajorVersion)
 	warnings = append(warnings, verWarns...)
 
 	cacheGroups, err := makeCGMap(cacheGroupArr)

@@ -137,6 +137,30 @@ fi
 echo "installed ATS ${ats_version} (major ${ats_major}): t3c must generate ${expect_file}"
 echo "::endgroup::"
 
+# Whether t3c-generate can find the installed ATS. False for the cases which hide it, so only the Parameter decides.
+INSTALLED_KNOWN=true
+
+# check_logging_root GENERATED_JSON VERSION
+# logging.yaml has the 'logging:' root node from ATS 9. The installed ATS decides if it is known, whatever the
+# 'package' 'trafficserver' Parameter says, even if it is missing (which counts as ATS 5). If the installed
+# ATS isn't known, the Parameter decides.
+check_logging_root() {
+	local generated="$1" version="$2" effective=5 expect_root=false
+	if [ "${INSTALLED_KNOWN}" = true ]; then
+		effective="${ats_major}"
+	elif [ "${version}" != absent ]; then
+		effective="${version%%.*}"
+	fi
+	if [ "${effective}" -ge 9 ]; then
+		expect_root=true
+	fi
+	if [ "${expect_root}" = true ]; then
+		jq -r '.[] | select(.name == "logging.yaml") | .text' "${generated}" | grep -q '^logging:' ||
+			fail "logging.yaml is missing, or has no 'logging:' root node, for Parameter '${version}'"
+		echo "logging.yaml has the 'logging:' root node"
+	fi
+}
+
 # run_case NAME VERSION EXPECT_FILE EXPECT_OVERRIDE_WARNING [command...]
 # Generates from the fixture, with the given Parameter version, using the command (default t3c-generate), and checks the result.
 run_case() {
@@ -165,6 +189,21 @@ run_case() {
 	fi
 	[ "${warned}" = "${expect_warning}" ] ||
 		fail "${name}: expected the 'installed ATS overrides the Parameter' warning to be ${expect_warning}, actual ${warned}"
+	# Any difference between the Parameter (a missing one counts as ATS 5) and the installed ATS is warned about.
+	local param_major=5 expect_mismatch=false mismatch=false
+	if [ "${version}" != absent ]; then
+		param_major="${version%%.*}"
+	fi
+	if [ "${INSTALLED_KNOWN}" = true ] && [ "${param_major}" != "${ats_major}" ]; then
+		expect_mismatch=true
+	fi
+	if grep -q 'is installed, generating the ATS' "${base}.err"; then
+		mismatch=true
+	fi
+	[ "${mismatch}" = "${expect_mismatch}" ] ||
+		fail "${name}: expected the 'Parameter differs from the installed ATS' warning to be ${expect_mismatch}, actual ${mismatch}"
+
+	check_logging_root "${base}.out.json" "${version}"
 	echo "t3c-generate warnings: $(grep -c . "${base}.err" || true) lines"
 	echo "::endgroup::"
 }
@@ -188,8 +227,10 @@ done
 
 # 2. If the installed ATS can't be found (here, by pointing at no ATS and hiding rpm), the Parameter decides, as before.
 no_ats=(env PATH=/nonexistent "$(command -v t3c-generate)" --trafficserver-home=/nonexistent)
+INSTALLED_KNOWN=false
 run_case "unknown-installed-param-10" "10.2.1" records.yaml false "${no_ats[@]}"
 run_case "unknown-installed-param-9" "9.1.4" records.config false "${no_ats[@]}"
+INSTALLED_KNOWN=true
 
 # 3. ATS is found through the RPM database if its bin/traffic_server isn't where it is looked for.
 run_case "rpm-fallback" "absent" "${expect_file}" "$([ "${ats_major}" -ge 10 ] && echo true || echo false)" t3c-generate --trafficserver-home=/nonexistent

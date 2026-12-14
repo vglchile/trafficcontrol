@@ -68,8 +68,9 @@ type Cfg struct {
 	// InstalledATSMajorVersion is the major version of the ATS installed on this host,
 	// or 0 if it could not be determined (for example, ATS isn't installed here).
 	//
-	// If it is known, it decides whether the ATS records file is records.config or
-	// records.yaml, instead of the Profile's 'package' 'trafficserver' Parameter.
+	// If it is known, the config files are generated for it, such as records.config
+	// (ATS 9 and earlier) or records.yaml (ATS 10 and later), instead of for the
+	// version of the Profile's 'package' 'trafficserver' Parameter. A difference is logged.
 	InstalledATSMajorVersion int
 }
 
@@ -94,7 +95,7 @@ func GetCfg(appVersion string, gitRevision string) (Cfg, error) {
 	defaultEnableH2 := getopt.BoolLong("default-client-enable-h2", '2', "Whether to enable HTTP/2 on Delivery Services by default, if they have no explicit Parameter. This is irrelevant if ATS records.config is not serving H2. If omitted, H2 is disabled.")
 	defaultTLSVersionsStr := getopt.StringLong("default-client-tls-versions", 'T', "", "Comma-delimited list of default TLS versions for Delivery Services with no Parameter, e.g. '--default-tls-versions=1.1,1.2,1.3'. If omitted, all versions are enabled.")
 	noOutgoingIP := getopt.BoolLong("no-outgoing-ip", 'i', "Whether to not set the records.config outgoing IP to the server's addresses in Traffic Ops. Default is false.")
-	trafficServerHome := getopt.StringLong("trafficserver-home", 'R', "", "ATS install directory, used to detect the installed ATS version with its bin/traffic_server. If the version is detected, it decides whether records.config (ATS 9 and earlier) or records.yaml (ATS 10 and later) is generated, instead of the Profile's 'package' 'trafficserver' Parameter. If blank, the TS_HOME environment variable is used, then "+DefaultTSHome+".")
+	trafficServerHome := getopt.StringLong("trafficserver-home", 'R', "", "ATS install directory, used to detect the installed ATS version with its bin/traffic_server. If the version is detected, config files are generated for it, such as records.config (ATS 9 and earlier) or records.yaml (ATS 10 and later), instead of for the version of the Profile's 'package' 'trafficserver' Parameter, and a difference between the two is logged as a warning. If blank, the TS_HOME environment variable is used, then "+DefaultTSHome+".")
 	verbosePtr := getopt.CounterLong("verbose", 'v', `Log verbosity. Logging is output to stderr. By default, errors are logged. To log warnings, pass '-v'. To log info, pass '-vv'. To omit error logging, see '-s'`)
 	silentPtr := getopt.BoolLong("silent", 's', `Silent. Errors are not logged, and the 'verbose' flag is ignored. If a fatal error occurs, the return code will be non-zero but no text will be output to stderr`)
 
