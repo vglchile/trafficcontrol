@@ -198,17 +198,27 @@ func MakePluginDotConfig(toData *t3cutil.ConfigData, fileName string, hdrComment
 	return atscfg.MakePluginDotConfig(toData.Server, toData.ServerParams, opts)
 }
 
+// MakeRecordsDotConfig makes the ATS records file: records.config for ATS 9 and earlier,
+// or records.yaml for ATS 10 and later, depending on the ATS version of the server's Profile.
+// Both are made from the same Parameters and options.
 func MakeRecordsDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
-	return atscfg.MakeRecordsDotConfig(
-		toData.Server,
-		toData.ServerParams,
-		&atscfg.RecordsConfigOpts{
-			ReleaseViaStr:           cfg.ViaRelease,
-			DNSLocalBindServiceAddr: cfg.SetDNSLocalBind,
-			HdrComment:              hdrCommentTxt,
-			NoOutgoingIP:            cfg.NoOutgoingIP,
-		},
-	)
+	opts := &atscfg.RecordsConfigOpts{
+		ReleaseViaStr:           cfg.ViaRelease,
+		DNSLocalBindServiceAddr: cfg.SetDNSLocalBind,
+		HdrComment:              hdrCommentTxt,
+		NoOutgoingIP:            cfg.NoOutgoingIP,
+	}
+
+	// The version warnings are not returned, because MakeConfigFilesList already logged them.
+	usesYAML, _ := atscfg.ATSUsesRecordsDotYAML(toData.ServerParams)
+	if usesYAML {
+		return atscfg.MakeRecordsDotYAML(toData.Server, toData.ServerParams, opts)
+	}
+	if fileName == atscfg.RecordsYAMLFileName {
+		// records.yaml was requested, but this isn't ATS 10: it's not a file we generate, as before.
+		return MakeUnknownConfig(toData, fileName, hdrCommentTxt, cfg)
+	}
+	return atscfg.MakeRecordsDotConfig(toData.Server, toData.ServerParams, opts)
 }
 
 func MakeRegexRevalidateDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {

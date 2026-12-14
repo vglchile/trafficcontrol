@@ -22,6 +22,7 @@ package atscfg
 import (
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/apache/trafficcontrol/lib/go-tc"
@@ -131,6 +132,17 @@ locationParamsFor:
 		atsCfg := CfgMeta{
 			Name: cfgParams.Name,
 			Path: cfgParams.Path,
+		}
+
+		// ATS 10 reads records.yaml, and refuses to start if a records.config exists.
+		// The Profile Parameters are still the records.config ones, so the file
+		// is named records.yaml, in the same location. See MakeRecordsDotYAML.
+		if atsMajorVer >= RecordsDotYAMLMinATSMajorVersion && atsCfg.Name == RecordsFileName {
+			if _, ok := locationParams[RecordsYAMLFileName]; ok {
+				warnings = append(warnings, "server profile had 'location' Parameters for both '"+RecordsFileName+"' and '"+RecordsYAMLFileName+"'; ATS "+strconv.Itoa(atsMajorVer)+" does not use '"+RecordsFileName+"', not including it in meta config! Using the '"+RecordsYAMLFileName+"' location.")
+				continue
+			}
+			atsCfg.Name = RecordsYAMLFileName
 		}
 
 		configFiles = append(configFiles, atsCfg)
@@ -423,6 +435,9 @@ type configProfileParams struct {
 }
 
 func requiredFiles(atsMajorVer int) []string {
+	if atsMajorVer >= RecordsDotYAMLMinATSMajorVersion {
+		return requiredFiles10()
+	}
 	if atsMajorVer >= 9 {
 		return requiredFiles9()
 	}
@@ -463,6 +478,22 @@ func requiredFiles9() []string {
 		"storage.config",
 		"volume.config",
 	}
+}
+
+// requiredFiles10 is the list of config files required by ATS 10.
+// Note these are not exhaustive. This is only used to error if these are missing.
+// The presence of these is no guarantee the location Parameters are complete and correct.
+//
+// This is the ATS 9 list, except records.config was replaced by records.yaml.
+func requiredFiles10() []string {
+	files := []string{}
+	for _, file := range requiredFiles9() {
+		if file == RecordsFileName {
+			file = RecordsYAMLFileName
+		}
+		files = append(files, file)
+	}
+	return files
 }
 
 // ensureConfigFile ensures files contains the given fileName. If so, returns files unmodified.

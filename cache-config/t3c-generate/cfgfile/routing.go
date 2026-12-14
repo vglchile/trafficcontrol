@@ -95,6 +95,7 @@ var configFileLiteralFuncs = []ConfigFileLiteralFunc{
 	{"parent.config", MakeParentDotConfig},
 	{"plugin.config", MakePluginDotConfig},
 	{"records.config", MakeRecordsDotConfig},
+	{"records.yaml", MakeRecordsDotConfig},
 	{"regex_revalidate.config", MakeRegexRevalidateDotConfig},
 	{"remap.config", MakeRemapDotConfig},
 	{"ssl_multicert.config", MakeSSLMultiCertDotConfig},
