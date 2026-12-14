@@ -102,24 +102,24 @@ jobs:
       with:
         go-version: ${{ steps.go.outputs.version }}
 
+    # The repo's own t3c build script. It regenerates vendor/ (the committed one is incomplete on purpose:
+    # .gitignore excludes vendor/golang.org/) and puts the binaries in dist/.
+    # CGO is disabled so the binaries are static and run in any container.
     - name: Build the t3c binaries
+      env:
+        CGO_ENABLED: "0"
+      run: ./cache-config/build/build_t3c.sh all
+
+    # The script only warns about a package it could not build, so check them all.
+    - name: Check all the t3c binaries were built
       run: |
-        mkdir -p dist
-        # Static binaries, so they run in any container. Same tags and version variables as cache-config/build/build_t3c.sh.
-        CGO_ENABLED=0 go build -mod=vendor -tags 'osusergo netgo' \
-          -ldflags "-s -w -X main.Version=$(cat VERSION) -X main.GitRevision=${GITHUB_SHA}" \
-          -o dist/ \
-          ./cache-config/t3c \
-          ./cache-config/t3c-apply \
-          ./cache-config/t3c-check \
-          ./cache-config/t3c-check-refs \
-          ./cache-config/t3c-check-reload \
-          ./cache-config/t3c-diff \
-          ./cache-config/t3c-generate \
-          ./cache-config/t3c-preprocess \
-          ./cache-config/t3c-request \
-          ./cache-config/t3c-update
         ls -l dist/
+        for bin in t3c t3c-apply t3c-check t3c-check-refs t3c-check-reload t3c-diff t3c-generate t3c-preprocess t3c-request t3c-update; do
+          if [ ! -x "dist/${bin}" ]; then
+            echo "::error::dist/${bin} was not built"
+            exit 1
+          fi
+        done
 
     - name: Upload the t3c binaries
       uses: actions/upload-artifact@v4
@@ -145,6 +145,10 @@ jobs:
       uses: actions/setup-go@v5
       with:
         go-version: ${{ steps.go.outputs.version }}
+
+    # The committed vendor/ is incomplete on purpose: .gitignore excludes vendor/golang.org/, so it must be regenerated.
+    - name: Vendor the dependencies
+      run: go mod vendor
 
     - name: Unit tests
       run: |
