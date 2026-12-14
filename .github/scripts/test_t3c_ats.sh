@@ -120,8 +120,12 @@ echo "::endgroup::"
 echo "::group::Installed ATS"
 ats_banner="$("${TS}/bin/traffic_server" -V 2>&1 || true)"
 echo "${ats_banner}"
-ats_version="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<<"${ats_banner}" | head -n1 || true)"
-[ -n "${ats_version}" ] || fail "could not read the ATS version from 'traffic_server -V'"
+# The RPM version is exact (the ATS 9 banner runs the version and the RPM release together, e.g. 9.1.41.b57f9334).
+ats_version="$(rpm -q --qf '%{VERSION}' trafficserver 2>/dev/null || true)"
+if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+' <<<"${ats_version}"; then
+	ats_version="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<<"${ats_banner}" | head -n1 || true)"
+fi
+[ -n "${ats_version}" ] || fail "could not read the ATS version from the trafficserver RPM or 'traffic_server -V'"
 ats_major="${ats_version%%.*}"
 if [ "${ats_major}" -ge 10 ]; then
 	expect_file=records.yaml

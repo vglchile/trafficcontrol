@@ -43,7 +43,9 @@ import yaml
 
 RECORDS_FILES = ("records.config", "records.yaml")
 NAME_PREFIXES = ("proxy.config.", "local.config.")
-LINE_RE = re.compile(r"^(CONFIG|LOCAL) (\S+) (INT|FLOAT|STRING) (.*)$")
+# Any whitespace may separate the fields: real Parameters have stray spaces, e.g. 'CONFIG proxy.config.x ',
+# which makes the generated line have two. ATS accepts that.
+LINE_RE = re.compile(r"^(CONFIG|LOCAL)\s+(\S+)\s+(INT|FLOAT|STRING)\s+(.*)$")
 HOSTNAME_SUFFIX = "STRING __HOSTNAME__"
 FULL_HOSTNAME_SUFFIX = "STRING __FULL_HOSTNAME__"
 
@@ -52,10 +54,11 @@ class Record(object):
     """A records.config Parameter that is a record (not the 'location' Parameter)."""
 
     def __init__(self, param):
-        self.param_name = param["name"]  # e.g. "CONFIG proxy.config.http.cache.http"
-        self.category, self.name = self.param_name.split(" ", 1)
+        self.param_name = param["name"]  # e.g. "CONFIG proxy.config.http.cache.http", exactly as in the Parameter
+        self.category, self.name = self.param_name.split(None, 1)
+        self.name = self.name.strip()
         self.value = param["value"]  # e.g. "INT 1"
-        self.type, self.val = self.value.split(" ", 1)
+        self.type, self.val = self.value.strip().split(None, 1)
 
     def config_line(self):
         """The line expected in records.config: t3c replaces a trailing '__HOSTNAME__' string."""

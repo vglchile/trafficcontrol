@@ -230,13 +230,11 @@ func recordsConfigTextToYAMLRecords(txt string) ([]recordsYAMLRecord, []string) 
 			continue
 		}
 
-		// Exactly like the ATS converter, a value may contain spaces, so split in 4.
-		fields := strings.SplitN(line, " ", 4)
-		if len(fields) != 4 {
+		_, origName, typ, val, ok := splitRecordsConfigLine(line)
+		if !ok {
 			warnings = append(warnings, "records.yaml: records.config line '"+line+"' is not in the form 'CONFIG|LOCAL name TYPE value', omitting")
 			continue
 		}
-		origName, typ, val := fields[1], fields[2], fields[3]
 
 		if typ != "INT" && typ != "FLOAT" && typ != "STRING" {
 			warnings = append(warnings, "records.yaml: record '"+origName+"' has unsupported type '"+typ+"' (expected INT, FLOAT, or STRING), omitting")
@@ -320,6 +318,28 @@ func recordsConfigTextToYAMLRecords(txt string) ([]recordsYAMLRecord, []string) 
 	warnings = append(warnings, scalarWarnings...)
 
 	return records, warnings
+}
+
+// splitRecordsConfigLine splits a records.config line into its category (CONFIG or LOCAL), record
+// name, type, and value, and returns whether the line had all four.
+//
+// Any whitespace may separate them, as ATS allows. This matters because Parameters in real
+// Profiles have names or values with a stray space, such as 'CONFIG proxy.config.x ', which
+// make the generated line have two spaces. The value is the rest of the line, and may contain spaces.
+func splitRecordsConfigLine(line string) (string, string, string, string, bool) {
+	const whitespace = " \t"
+	fields := [3]string{}
+	rest := line
+	for i := range fields {
+		rest = strings.TrimLeft(rest, whitespace)
+		end := strings.IndexAny(rest, whitespace)
+		if end < 0 {
+			return "", "", "", "", false
+		}
+		fields[i] = rest[:end]
+		rest = rest[end:]
+	}
+	return fields[0], fields[1], fields[2], strings.TrimLeft(rest, whitespace), true
 }
 
 // recordsYAMLScalar returns the YAML text of the records.config value of the

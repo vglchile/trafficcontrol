@@ -839,3 +839,60 @@ func TestRequiredFilesWithRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitRecordsConfigLine(t *testing.T) {
+	tests := []struct {
+		line     string
+		category string
+		name     string
+		typ      string
+		val      string
+		ok       bool
+	}{
+		{"CONFIG proxy.config.a INT 1", "CONFIG", "proxy.config.a", "INT", "1", true},
+		{"LOCAL proxy.local.b STRING a b  c", "LOCAL", "proxy.local.b", "STRING", "a b  c", true},
+		// a name with a trailing space
+		{"CONFIG proxy.config.a  STRING x", "CONFIG", "proxy.config.a", "STRING", "x", true},
+		{"CONFIG  proxy.config.a STRING x", "CONFIG", "proxy.config.a", "STRING", "x", true},
+		{"CONFIG\tproxy.config.a\tINT\t5", "CONFIG", "proxy.config.a", "INT", "5", true},
+		// an empty value
+		{"CONFIG proxy.config.a STRING ", "CONFIG", "proxy.config.a", "STRING", "", true},
+		// no value
+		{"CONFIG proxy.config.a STRING", "", "", "", "", false},
+		{"CONFIG proxy.config.a", "", "", "", "", false},
+		{"param0 val0", "", "", "", "", false},
+		{"", "", "", "", "", false},
+	}
+	for _, test := range tests {
+		category, name, typ, val, ok := splitRecordsConfigLine(test.line)
+		if category != test.category || name != test.name || typ != test.typ || val != test.val || ok != test.ok {
+			t.Errorf("splitRecordsConfigLine(%q): expected (%q, %q, %q, %q, %v), actual (%q, %q, %q, %q, %v)",
+				test.line, test.category, test.name, test.typ, test.val, test.ok, category, name, typ, val, ok)
+		}
+	}
+}
+
+// TestMakeRecordsDotYAMLStraySpaces tests Parameters with a stray space in their name, which exist in real
+// Profiles, are written, and not dropped: records.config has them with two spaces, which ATS accepts.
+func TestMakeRecordsDotYAMLStraySpaces(t *testing.T) {
+	paramData := makeParamsFromMap("myProfile", RecordsFileName, map[string]string{
+		"CONFIG proxy.config.cluster.cluster_configuration ": "STRING cluster.config",
+		"CONFIG proxy.config.a.spaces":                       "STRING two  spaces",
+	})
+	cfg, err := MakeRecordsDotYAML(makeRecordsYAMLTestServer(), paramData, &RecordsConfigOpts{NoOutgoingIP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseRecordsYAML(t, cfg.Text)
+	for path, expected := range map[string]string{
+		"cluster.cluster_configuration": "cluster.config",
+		"a.spaces":                      "two  spaces",
+	} {
+		if actual, ok := recordsYAMLGet(root, path); !ok || actual != expected {
+			t.Errorf("expected '%v: %v', actual: %v warnings: %v", path, expected, cfg.Text, cfg.Warnings)
+		}
+	}
+	if len(cfg.Warnings) != 0 {
+		t.Errorf("expected no warnings, actual: %v", cfg.Warnings)
+	}
+}
