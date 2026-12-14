@@ -215,7 +215,8 @@ jobs:
         else
           dnf config-manager --set-enabled powertools
         fi
-        dnf install -y jq python3 python3-pyyaml curl git
+        # No 'curl': both images already have the command (EL9 has curl-minimal, which conflicts with the curl package).
+        dnf install -y jq python3 python3-pyyaml git
 
     - name: Install ATS ${{ matrix.ats }}
       env:
