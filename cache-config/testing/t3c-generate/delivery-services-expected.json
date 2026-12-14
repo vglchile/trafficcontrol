@@ -1,0 +1,70 @@
+{
+  "_comment": "What the files whose content depends on the ATS version must contain, by the ATS major version t3c generates for (min_ats and max_ats are inclusive; a rule with neither always applies). Edit freely.",
+  "files": {
+    "hdr_rw_ds-live.config": [
+      {
+        "_why": "ATS 9 replaced origin_max_connections with the per-server connection settings.",
+        "min_ats": 9,
+        "contains": [
+          "set-config proxy.config.http.per_server.connection.match host",
+          "set-config proxy.config.http.per_server.connection.max 40"
+        ],
+        "not_contains": [
+          "origin_max_connections"
+        ]
+      },
+      {
+        "max_ats": 8,
+        "contains": [
+          "set-config proxy.config.http.origin_max_connections 40"
+        ],
+        "not_contains": [
+          "per_server.connection"
+        ]
+      }
+    ],
+    "remap.config": [
+      {
+        "_why": "Ignoring the query string in the cache key needs the cachekey arguments of ATS 7 and later.",
+        "min_ats": 7,
+        "contains": [
+          "@plugin=header_rewrite.so @pparam=hdr_rw_ds-live.config",
+          "@plugin=cachekey.so @pparam=--separator= @pparam=--remove-all-params=true"
+        ]
+      },
+      {
+        "max_ats": 6,
+        "not_contains": [
+          "@plugin=cachekey.so @pparam=--separator="
+        ]
+      }
+    ],
+    "parent.config": [
+      {
+        "contains": [
+          "dest_domain=ds-mso.example.net",
+          "origin-01"
+        ],
+        "not_contains": [
+          "origin-02"
+        ]
+      },
+      {
+        "_why": "ATS 5 and earlier do not have the parent_retry directives.",
+        "min_ats": 6,
+        "contains": [
+          "parent_retry=both",
+          "unavailable_server_retry_responses=\"400,503\"",
+          "max_simple_retries=14",
+          "max_unavailable_server_retries=9"
+        ]
+      },
+      {
+        "max_ats": 5,
+        "not_contains": [
+          "parent_retry="
+        ]
+      }
+    ]
+  }
+}

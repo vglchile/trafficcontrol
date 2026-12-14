@@ -24,6 +24,8 @@
 #    .github/scripts/test_t3c_ats.sh checks that t3c-generate makes the right records file
 #    (records.yaml for ATS 10, records.config for ATS 9) from the fixture in
 #    cache-config/testing/t3c-generate, and that the real traffic_server starts on it.
+#    .github/scripts/test_t3c_ats_files.sh also checks the files whose content depends on the ATS version
+#    (hdr_rw_*.config, remap.config, parent.config), with delivery services.
 #  - In two more containers (EL8 / EL9), .github/scripts/test_t3c_ats_upgrade.sh runs t3c across an
 #    in-place ATS 9 -> ATS 10 upgrade, with the RPMs, as t3c-apply does when the Profile moves to ATS 10.
 
@@ -38,6 +40,8 @@ on:
       - '.github/workflows/test_t3c_ats.yml'
       - '.github/scripts/test_t3c_ats.sh'
       - '.github/scripts/test_t3c_ats_upgrade.sh'
+      - '.github/scripts/test_t3c_ats_files.sh'
+      - '.github/scripts/check_t3c_files.py'
       - '.github/scripts/check_t3c_records.py'
   push:
     branches:
@@ -253,6 +257,11 @@ jobs:
 
     - name: Test t3c
       run: bash .github/scripts/test_t3c_ats.sh
+
+    # Runs even if the step above failed, so one run shows everything which is wrong.
+    - name: Test the files which depend on the ATS version
+      if: ${{ !cancelled() }}
+      run: bash .github/scripts/test_t3c_ats_files.sh
 
   # An in-place ATS 9 -> ATS 10 upgrade on one host, as t3c-apply does when the Profile moves to ATS 10.
   upgrade:

@@ -36,6 +36,14 @@ directory, set `T3C_FIXTURE_DIR`.
 `configdata.json` and `records-params.json` are merged by the test with
 `jq '.server_parameters += $records'`, so records can be changed without touching the skeleton.
 
+Two more files are for the files whose content depends on the ATS version: `hdr_rw_*.config`, `remap.config` and
+`parent.config` (`.github/scripts/test_t3c_ats_files.sh`), which have nothing to depend on without delivery services:
+
+| File | What it is |
+|---|---|
+| `delivery-services.json` | What the skeleton needs to have delivery services. Each array in it (`servers`, `cache_groups`, `topologies`, `delivery_services`, `delivery_service_servers`, `delivery_service_regexes`, `parent_config_parameters`) is **appended** to the skeleton's. It has two delivery services: `ds-live`, edge-only, with `maxOriginConnections` and the query string ignored in the cache key (for `hdr_rw_ds-live.config` and `remap.config`), and `ds-mso`, a multi-site-origin one in topology `t0` whose parents are two origin servers, with the `mso.parent_retry` Parameters (for `parent.config`). Note `ds-live` has no `topology` key on purpose: even an empty one makes t3c treat it as a topology delivery service. |
+| `delivery-services-expected.json` | What each of those files must contain, and not contain, for each ATS major version (`min_ats` and `max_ats`, inclusive): for example `per_server.connection.max` from ATS 9 and `origin_max_connections` before, `cachekey.so` from ATS 7, and `parent_retry=` from ATS 6. The test checks each generated file against the rules for the version t3c should have generated for. |
+
 ## What is checked
 
 For each ATS version the test tries, with the `package` Parameter set to a matching, a missing or

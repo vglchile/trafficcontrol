@@ -1,0 +1,244 @@
+{
+  "_comment": "Merged into configdata.json by the test (arrays are appended): two delivery services, with what they need, to check the files whose content depends on the ATS version: hdr_rw_*.config, remap.config and parent.config.",
+  "servers": [
+    {
+      "cachegroup": "cg-origin",
+      "cachegroupId": 2,
+      "cdnId": 1,
+      "cdnName": "ci-cdn",
+      "domainName": "ci.t3c.invalid",
+      "hostName": "origin-01",
+      "httpsPort": 443,
+      "id": 2,
+      "profile": "ORG_PROFILE",
+      "profileId": 30,
+      "status": "REPORTED",
+      "statusId": 1,
+      "tcpPort": 80,
+      "type": "ORG",
+      "typeId": 991,
+      "interfaces": [
+        {
+          "name": "eth0",
+          "ipAddresses": [
+            {
+              "address": "192.0.2.21/24",
+              "gateway": "192.0.2.1",
+              "serviceAddress": true
+            }
+          ],
+          "maxBandwidth": null,
+          "monitor": true,
+          "mtu": 1500,
+          "routerHostName": "",
+          "routerPortName": ""
+        }
+      ]
+    },
+    {
+      "cachegroup": "cg-origin",
+      "cachegroupId": 2,
+      "cdnId": 1,
+      "cdnName": "ci-cdn",
+      "domainName": "ci.t3c.invalid",
+      "hostName": "origin-02",
+      "httpsPort": 443,
+      "id": 3,
+      "profile": "ORG_PROFILE",
+      "profileId": 30,
+      "status": "REPORTED",
+      "statusId": 1,
+      "tcpPort": 80,
+      "type": "ORG",
+      "typeId": 991,
+      "interfaces": [
+        {
+          "name": "eth0",
+          "ipAddresses": [
+            {
+              "address": "192.0.2.22/24",
+              "gateway": "192.0.2.1",
+              "serviceAddress": true
+            }
+          ],
+          "maxBandwidth": null,
+          "monitor": true,
+          "mtu": 1500,
+          "routerHostName": "",
+          "routerPortName": ""
+        }
+      ]
+    }
+  ],
+  "cache_groups": [
+    {
+      "id": 2,
+      "name": "cg-origin",
+      "shortName": "cgo",
+      "latitude": 0.0,
+      "longitude": 0.0,
+      "fallbackToClosest": true,
+      "typeName": "ORG_LOC",
+      "typeId": 3
+    }
+  ],
+  "topologies": [
+    {
+      "name": "t0",
+      "description": "t3c test topology: the edge cache group, whose parent is the origin cache group",
+      "nodes": [
+        {
+          "cachegroup": "cg-edge",
+          "parents": [
+            1
+          ]
+        },
+        {
+          "cachegroup": "cg-origin",
+          "parents": []
+        }
+      ]
+    }
+  ],
+  "delivery_services": [
+    {
+      "id": 10,
+      "xmlId": "ds-live",
+      "displayName": "ds-live",
+      "active": true,
+      "type": "HTTP_LIVE",
+      "typeId": 12,
+      "cdnId": 1,
+      "cdnName": "ci-cdn",
+      "dscp": 0,
+      "protocol": 0,
+      "qstringIgnore": 1,
+      "rangeRequestHandling": 0,
+      "orgServerFqdn": "http://origin.ci.t3c.invalid",
+      "routingName": "ds-live",
+      "multiSiteOrigin": false,
+      "maxOriginConnections": 40,
+      "edgeHeaderRewrite": "set-header X-T3C-Fixture ds-live",
+      "profileId": 20,
+      "profileName": "DS_LIVE_PROFILE",
+      "tenantId": 1
+    },
+    {
+      "id": 11,
+      "xmlId": "ds-mso",
+      "displayName": "ds-mso",
+      "active": true,
+      "type": "DNS",
+      "typeId": 13,
+      "cdnId": 1,
+      "cdnName": "ci-cdn",
+      "dscp": 0,
+      "protocol": 0,
+      "qstringIgnore": 0,
+      "rangeRequestHandling": 0,
+      "orgServerFqdn": "http://ds-mso.example.net",
+      "routingName": "ds-mso",
+      "multiSiteOrigin": true,
+      "topology": "t0",
+      "profileId": 21,
+      "profileName": "DS_MSO_PROFILE",
+      "tenantId": 1
+    }
+  ],
+  "delivery_service_servers": [
+    {
+      "s": 1,
+      "d": 10
+    },
+    {
+      "s": 2,
+      "d": 11
+    }
+  ],
+  "delivery_service_regexes": [
+    {
+      "dsName": "ds-live",
+      "regexes": [
+        {
+          "type": "HOST_REGEXP",
+          "setNumber": 0,
+          "pattern": ".*\\.ds-live\\..*"
+        }
+      ]
+    }
+  ],
+  "parent_config_parameters": [
+    {
+      "configFile": "parent.config",
+      "name": "psel.qstring_handling",
+      "value": "myQStringHandlingParam",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE_TIER_CACHE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "algorithm",
+      "value": "consistent_hash",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE_TIER_CACHE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "qstring",
+      "value": "myQstringParam",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE_TIER_CACHE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "mso.algorithm",
+      "value": "consistent_hash",
+      "secure": false,
+      "profiles": [
+        "DS_MSO_PROFILE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "mso.parent_retry",
+      "value": "both",
+      "secure": false,
+      "profiles": [
+        "DS_MSO_PROFILE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "mso.unavailable_server_retry_responses",
+      "value": "\"400,503\"",
+      "secure": false,
+      "profiles": [
+        "DS_MSO_PROFILE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "mso.max_simple_retries",
+      "value": "14",
+      "secure": false,
+      "profiles": [
+        "DS_MSO_PROFILE"
+      ]
+    },
+    {
+      "configFile": "parent.config",
+      "name": "mso.max_unavailable_server_retries",
+      "value": "9",
+      "secure": false,
+      "profiles": [
+        "DS_MSO_PROFILE"
+      ]
+    }
+  ]
+}
