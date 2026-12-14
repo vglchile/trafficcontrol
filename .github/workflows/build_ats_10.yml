@@ -23,9 +23,9 @@
 name: Build ATS 10
 
 on:
-  push:
-    branches:
-    - 'upgrade/ats**'
+  # push:
+  #   branches:
+  #   - 'upgrade/ats**'
   workflow_dispatch:
     inputs:
       ats_version:
@@ -137,38 +137,37 @@ jobs:
         rpm_file="$(ls rpms/trafficserver-*.rpm | head -n1)"
         bash .github/scripts/test_ats_rpm.sh "$rpm_file"
 
-  # Release job disabled while testing builds. Uncomment to publish releases.
-  # release:
-  #   name: Publish release
-  #   needs: [resolve, test]
-  #   runs-on: ubuntu-latest
-  #   env:
-  #     ATS_VERSION: ${{ needs.resolve.outputs.version }}
+  release:
+    name: Publish release
+    needs: [resolve, test]
+    runs-on: ubuntu-latest
+    env:
+      ATS_VERSION: ${{ needs.resolve.outputs.version }}
 
-  #   steps:
-  #   - name: Download RPMs
-  #     uses: actions/download-artifact@v4
-  #     with:
-  #       pattern: ats10-el*
-  #       path: rpms
-  #       merge-multiple: true
+    steps:
+    - name: Download RPMs
+      uses: actions/download-artifact@v4
+      with:
+        pattern: ats10-el*
+        path: rpms
+        merge-multiple: true
 
-  #   - name: Release metadata
-  #     id: meta
-  #     run: |
-  #       ls -l rpms/
-  #       echo "tag=ats-${ATS_VERSION}-$(date +"%Y.%m.%d.%H%M")" >> "$GITHUB_OUTPUT"
+    - name: Release metadata
+      id: meta
+      run: |
+        ls -l rpms/
+        echo "tag=ats-${ATS_VERSION}-$(date +"%Y.%m.%d.%H%M")" >> "$GITHUB_OUTPUT"
 
-  #   - name: Publish Release
-  #     uses: softprops/action-gh-release@v2
-  #     with:
-  #       tag_name: ${{ steps.meta.outputs.tag }}
-  #       name: ATS ${{ env.ATS_VERSION }} (EL8/EL9) ${{ steps.meta.outputs.tag }}
-  #       body: |
-  #         Apache Traffic Server ${{ env.ATS_VERSION }} RPMs (with astats_over_http) built from `${{ github.sha }}`.
-  #         - `.el8` RPM: Rocky/RHEL 8.
-  #         - `.el9` RPM: Rocky/RHEL 9.
-  #         Both were install-tested on fresh Rocky Linux 8 / 9 containers.
-  #         Note: ATS 10 uses `records.yaml` instead of `records.config` and has no `traffic_manager`.
-  #       files: rpms/*.rpm
-  #       fail_on_unmatched_files: true
+    - name: Publish Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ steps.meta.outputs.tag }}
+        name: ATS ${{ env.ATS_VERSION }} (EL8/EL9) ${{ steps.meta.outputs.tag }}
+        body: |
+          Apache Traffic Server ${{ env.ATS_VERSION }} RPMs (with astats_over_http) built from `${{ github.sha }}`.
+          - `.el8` RPM: Rocky/RHEL 8.
+          - `.el9` RPM: Rocky/RHEL 9.
+          Both were install-tested on fresh Rocky Linux 8 / 9 containers.
+          Note: ATS 10 uses `records.yaml` instead of `records.config` and has no `traffic_manager`.
+        files: rpms/*.rpm
+        fail_on_unmatched_files: true
