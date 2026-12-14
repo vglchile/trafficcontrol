@@ -39,6 +39,7 @@ on:
   push:
     branches:
       - 'upgrade/t3c**'
+      - 'feat/t3c**'
 
 permissions:
   contents: read
