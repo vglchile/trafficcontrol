@@ -669,3 +669,173 @@ func TestRequiredFiles10(t *testing.T) {
 		}
 	}
 }
+
+func TestATSUsesRecordsDotYAMLInstalled(t *testing.T) {
+	makeParams := func(version string) []tc.Parameter {
+		if version == "" {
+			return nil
+		}
+		return []tc.Parameter{{Name: "trafficserver", ConfigFile: "package", Value: version}}
+	}
+
+	tests := []struct {
+		name         string
+		paramVersion string // the Profile Parameter; empty for none
+		installed    int    // the installed ATS major version; 0 for unknown
+		expectedYAML bool
+		expectedWarn bool // whether the installed ATS is expected to override the Parameter, with a warning
+	}{
+		// installed ATS unknown: the Parameter decides, as before
+		{"unknown installed, Parameter 10", "10.2.1", 0, true, false},
+		{"unknown installed, Parameter 9", "9.1.4", 0, false, false},
+		{"unknown installed, no Parameter", "", 0, false, false},
+
+		// installed ATS 10: always records.yaml
+		{"installed 10, Parameter 10", "10.2.1", 10, true, false},
+		{"installed 10, Parameter 9", "9.1.4", 10, true, true},
+		{"installed 10, no Parameter", "", 10, true, true},
+		{"installed 11, Parameter 10", "10.0.0", 11, true, false},
+
+		// installed ATS 9: always records.config
+		{"installed 9, Parameter 9", "9.1.4", 9, false, false},
+		{"installed 9, Parameter 10", "10.2.1", 9, false, true},
+		{"installed 9, no Parameter", "", 9, false, false},
+		{"installed 8, Parameter 9", "9.1.4", 8, false, false},
+		{"installed 7, Parameter 10", "10.2.1", 7, false, true},
+	}
+	for _, test := range tests {
+		actual, warnings := ATSUsesRecordsDotYAMLInstalled(makeParams(test.paramVersion), test.installed)
+		if actual != test.expectedYAML {
+			t.Errorf("%v: expected records.yaml %v, actual %v", test.name, test.expectedYAML, actual)
+		}
+		warned := false
+		for _, warning := range warnings {
+			if strings.Contains(warning, "the installed ATS is version") {
+				warned = true
+			}
+		}
+		if warned != test.expectedWarn {
+			t.Errorf("%v: expected an installed-version override warning %v, actual %v, warnings: %v", test.name, test.expectedWarn, warned, warnings)
+		}
+	}
+
+	// ATSUsesRecordsDotYAML only considers the Parameter.
+	if actual, _ := ATSUsesRecordsDotYAML(makeParams("10.2.1")); !actual {
+		t.Errorf("expected ATSUsesRecordsDotYAML to use the Parameter, for ATS 10")
+	}
+	if actual, _ := ATSUsesRecordsDotYAML(makeParams("9.1.4")); actual {
+		t.Errorf("expected ATSUsesRecordsDotYAML to use the Parameter, for ATS 9")
+	}
+}
+
+func TestMakeConfigFilesListRecordsInstalledATS(t *testing.T) {
+	server := &Server{}
+	server.CachegroupID = util.IntPtr(42)
+	server.Cachegroup = util.StrPtr("cg0")
+	server.CDNName = util.StrPtr("mycdn")
+	server.CDNID = util.IntPtr(43)
+	server.DomainName = util.StrPtr("myserverdomain.invalid")
+	server.HostName = util.StrPtr("myserver")
+	server.HTTPSPort = util.IntPtr(443)
+	server.ID = util.IntPtr(44)
+	setIP(server, "192.168.2.9")
+	server.ProfileID = util.IntPtr(46)
+	server.Profile = util.StrPtr("myserverprofile")
+	server.TCPPort = util.IntPtr(80)
+	server.Type = "EDGE"
+
+	cfgDir := "/etc/foo/trafficserver"
+	recordsLocation := tc.Parameter{Name: "location", ConfigFile: "records.config", Value: "/my/location/", Profiles: []byte(`["myserverprofile"]`)}
+
+	makeList := func(paramVersion string, installed int, withLocation bool) (map[string]string, []string) {
+		t.Helper()
+		serverParams := []tc.Parameter{}
+		if paramVersion != "" {
+			serverParams = append(serverParams, tc.Parameter{Name: "trafficserver", ConfigFile: "package", Value: paramVersion, Profiles: []byte(`["myserverprofile"]`)})
+		}
+		if withLocation {
+			serverParams = append(serverParams, recordsLocation)
+		}
+		files, warnings, err := MakeConfigFilesList(cfgDir, server, serverParams, nil, nil, nil, nil, nil, &ConfigFilesListOpts{InstalledATSMajorVersion: installed})
+		if err != nil {
+			t.Fatalf("MakeConfigFilesList: %v", err)
+		}
+		byName := map[string]string{}
+		for _, f := range files {
+			byName[f.Name] = f.Path
+		}
+		return byName, warnings
+	}
+
+	tests := []struct {
+		name         string
+		paramVersion string
+		installed    int
+		withLocation bool
+		expectedFile string // the records file expected, and the other must not be there
+		expectedPath string
+		expectedWarn bool // whether the installed ATS is expected to override the Parameter, with a warning
+	}{
+		{"installed 10, no Parameter, no location", "", 10, false, "records.yaml", cfgDir, true},
+		{"installed 10, no Parameter, location", "", 10, true, "records.yaml", "/my/location/", true},
+		{"installed 10, Parameter 9, location", "9.1.4", 10, true, "records.yaml", "/my/location/", true},
+		{"installed 10, Parameter 10, no location", "10.2.1", 10, false, "records.yaml", cfgDir, false},
+		{"installed 9, Parameter 10, no location", "10.2.1", 9, false, "records.config", cfgDir, true},
+		{"installed 9, Parameter 10, location", "10.2.1", 9, true, "records.config", "/my/location/", true},
+		{"installed 9, no Parameter, location", "", 9, true, "records.config", "/my/location/", false},
+		{"installed 9, Parameter 9, no location", "9.1.4", 9, false, "records.config", cfgDir, false},
+		{"unknown installed, Parameter 10, location", "10.2.1", 0, true, "records.yaml", "/my/location/", false},
+		{"unknown installed, Parameter 9, location", "9.1.4", 0, true, "records.config", "/my/location/", false},
+		{"unknown installed, no Parameter, no location", "", 0, false, "records.config", cfgDir, false},
+	}
+	for _, test := range tests {
+		files, warnings := makeList(test.paramVersion, test.installed, test.withLocation)
+
+		if path, ok := files[test.expectedFile]; !ok || path != test.expectedPath {
+			t.Errorf("%v: expected %v at '%v', actual files: %v", test.name, test.expectedFile, test.expectedPath, files)
+		}
+		other := "records.yaml"
+		if test.expectedFile == "records.yaml" {
+			other = "records.config"
+		}
+		if _, ok := files[other]; ok {
+			t.Errorf("%v: expected no %v, because it isn't what this server's ATS reads, actual files: %v", test.name, other, files)
+		}
+
+		// the mismatch between the Parameter and the installed ATS is logged
+		warned := false
+		for _, warning := range warnings {
+			if strings.Contains(warning, "the installed ATS is version") {
+				warned = true
+			}
+		}
+		if warned != test.expectedWarn {
+			t.Errorf("%v: expected an installed-version override warning %v, actual %v, warnings: %v", test.name, test.expectedWarn, warned, warnings)
+		}
+	}
+}
+
+func TestRequiredFilesWithRecords(t *testing.T) {
+	for _, atsMajorVer := range []int{5, 8, 9, 10, 11} {
+		for _, recordsYAML := range []bool{false, true} {
+			expectedRecords := "records.config"
+			if recordsYAML {
+				expectedRecords = "records.yaml"
+			}
+			base := requiredFiles(atsMajorVer)
+			actual := requiredFilesWithRecords(atsMajorVer, recordsYAML)
+			if len(actual) != len(base) {
+				t.Fatalf("ATS %v recordsYAML %v: expected %v files, actual %v", atsMajorVer, recordsYAML, base, actual)
+			}
+			for i := range base {
+				expected := base[i]
+				if expected == "records.config" || expected == "records.yaml" {
+					expected = expectedRecords
+				}
+				if actual[i] != expected {
+					t.Errorf("ATS %v recordsYAML %v: expected file %v '%v', actual '%v'", atsMajorVer, recordsYAML, i, expected, actual[i])
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,227 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Tests t3c on ATS 9 and ATS 10, on EL8 and EL9, without building or releasing anything slow:
+#
+#  - t3c is built from this checkout (plain 'go build', no RPM, no docker).
+#  - The newest ATS 9 and ATS 10 RPMs already published as releases of this repository
+#    (by the 'Build ATS 9' and 'Build ATS 10' workflows) are downloaded.
+#  - In four Rocky Linux containers (ATS 9 / ATS 10 x EL8 / EL9), t3c is deployed, and
+#    .github/scripts/test_t3c_ats.sh checks that t3c-generate makes the right records file
+#    (records.yaml for ATS 10, records.config for ATS 9) from the fixture in
+#    cache-config/testing/t3c-generate, and that the real traffic_server starts on it.
+
+name: Test t3c on ATS
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'cache-config/**'
+      - 'lib/go-atscfg/**'
+      - '.github/workflows/test_t3c_ats.yml'
+      - '.github/scripts/test_t3c_ats.sh'
+      - '.github/scripts/check_t3c_records.py'
+  push:
+    branches:
+      - 'upgrade/t3c**'
+
+permissions:
+  contents: read
+
+jobs:
+
+  resolve:
+    name: Find the latest ATS releases
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+
+    steps:
+    - name: Find the ATS 9 and ATS 10 RPMs
+      id: resolve
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        releases="$(curl -fsSL \
+          -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+          -H "Accept: application/vnd.github+json" \
+          "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+
+        # For each of ATS 9 and ATS 10: the newest published release whose tag starts with 'ats-9.' / 'ats-10.'
+        # (the tags of the 'Build ATS 9' and 'Build ATS 10' workflows), and its el8 and el9 trafficserver RPMs.
+        matrix="$(jq -c '
+          ([.[] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | reverse) as $releases
+          | [
+              ({ats: "9", prefix: "ats-9."}, {ats: "10", prefix: "ats-10."}) as $kind
+              | ($releases | map(select(.tag_name | startswith($kind.prefix))) | first) as $release
+              | ($release // error("no published release has a tag starting with " + $kind.prefix)) as $release
+              | ("8", "9") as $el
+              | ($release.assets
+                  | map(select(
+                      (.name | test("^trafficserver-[0-9].*\\.el" + $el + "\\.[^.]+\\.rpm$"))
+                      and ((.name | test("\\.src\\.rpm$")) | not)))
+                  | first) as $asset
+              | ($asset // error("release " + $release.tag_name + " has no el" + $el + " trafficserver RPM")) as $asset
+              | {ats: $kind.ats, el: $el, tag: $release.tag_name, name: $asset.name, url: $asset.browser_download_url}
+            ]
+          | {include: .}' <<<"${releases}")"
+
+        echo "${matrix}" | jq -r '.include[] | "ATS \(.ats) on EL\(.el): release \(.tag), \(.name)"'
+        echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+
+  build-t3c:
+    name: Build t3c
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Get the Go version
+      id: go
+      run: echo "version=$(cat GO_VERSION)" >> "${GITHUB_OUTPUT}"
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ steps.go.outputs.version }}
+
+    - name: Build the t3c binaries
+      run: |
+        mkdir -p dist
+        # Static binaries, so they run in any container. Same tags and version variables as cache-config/build/build_t3c.sh.
+        CGO_ENABLED=0 go build -mod=vendor -tags 'osusergo netgo' \
+          -ldflags "-s -w -X main.Version=$(cat VERSION) -X main.GitRevision=${GITHUB_SHA}" \
+          -o dist/ \
+          ./cache-config/t3c \
+          ./cache-config/t3c-apply \
+          ./cache-config/t3c-check \
+          ./cache-config/t3c-check-refs \
+          ./cache-config/t3c-check-reload \
+          ./cache-config/t3c-diff \
+          ./cache-config/t3c-generate \
+          ./cache-config/t3c-preprocess \
+          ./cache-config/t3c-request \
+          ./cache-config/t3c-update
+        ls -l dist/
+
+    - name: Upload the t3c binaries
+      uses: actions/upload-artifact@v4
+      with:
+        name: t3c-bin
+        path: dist/
+        if-no-files-found: error
+
+  # Unit tests, formatting and vet. These don't block the ATS tests below, so both always report.
+  unit-tests:
+    name: Unit tests, gofmt, go vet
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Get the Go version
+      id: go
+      run: echo "version=$(cat GO_VERSION)" >> "${GITHUB_OUTPUT}"
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ steps.go.outputs.version }}
+
+    - name: Unit tests
+      run: |
+        go test -mod=vendor ./cache-config/t3cutil/ ./cache-config/t3c-generate/...
+        # lib/go-atscfg has older tests which already fail (ip_allow, parent, remap), so only run the records and meta ones.
+        go test -mod=vendor ./lib/go-atscfg/ -run 'RecordsDotYAML|RecordsYAML|RecordsDotConfig|ATSUses|RequiredFiles|ConfigFilesList|MakeMetaConfig' -v
+
+    - name: go vet
+      run: go vet -mod=vendor ./lib/go-atscfg/ ./cache-config/t3cutil/ ./cache-config/t3c-generate/... ./cache-config/t3c-apply/torequest/
+
+    - name: gofmt
+      run: |
+        # Only the files this work added or changed which were already gofmt-clean.
+        unformatted="$(gofmt -l \
+          lib/go-atscfg/meta.go \
+          lib/go-atscfg/recordsdotyaml.go \
+          lib/go-atscfg/recordsdotyaml_test.go \
+          cache-config/t3cutil/atsversion.go \
+          cache-config/t3cutil/atsversion_test.go \
+          cache-config/t3c-generate/cfgfile/all.go \
+          cache-config/t3c-generate/cfgfile/records_test.go \
+          cache-config/t3c-generate/cfgfile/routing.go \
+          cache-config/t3c-generate/cfgfile/wrappers.go \
+          cache-config/t3c-apply/torequest/cmd.go)"
+        if [ -n "${unformatted}" ]; then
+          echo "::error::These files are not gofmt-formatted:"
+          echo "${unformatted}"
+          gofmt -d ${unformatted}
+          exit 1
+        fi
+
+  test:
+    name: ATS ${{ matrix.ats }} on EL${{ matrix.el }}
+    needs: [resolve, build-t3c]
+    runs-on: ubuntu-latest
+    container: rockylinux:${{ matrix.el }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Download the t3c binaries
+      uses: actions/download-artifact@v4
+      with:
+        name: t3c-bin
+        path: t3c-bin
+
+    - name: Deploy t3c
+      run: |
+        install -m 0755 t3c-bin/* /usr/bin/
+        ls -l /usr/bin/t3c*
+
+    - name: Install the tools the test needs
+      run: |
+        dnf install -y 'dnf-command(config-manager)' epel-release
+        if [ "${{ matrix.el }}" -ge 9 ]; then
+          dnf config-manager --set-enabled crb
+        else
+          dnf config-manager --set-enabled powertools
+        fi
+        dnf install -y jq python3 python3-pyyaml curl git
+
+    - name: Install ATS ${{ matrix.ats }}
+      env:
+        ATS_RPM_URL: ${{ matrix.url }}
+        ATS_RELEASE: ${{ matrix.tag }}
+      run: |
+        echo "ATS release ${ATS_RELEASE}"
+        curl -fsSL --retry 3 -o /tmp/trafficserver.rpm "${ATS_RPM_URL}"
+        # There is no systemd in the container, so the RPM's %post systemctl calls only warn.
+        dnf install -y /tmp/trafficserver.rpm
+        rpm -qi trafficserver
+
+    - name: Test t3c
+      run: bash .github/scripts/test_t3c_ats.sh

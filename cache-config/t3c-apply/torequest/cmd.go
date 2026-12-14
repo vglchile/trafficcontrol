@@ -52,6 +52,8 @@ func generate(cfg config.Cfg) ([]t3cutil.ATSConfigFile, error) {
 	}
 	args := []string{
 		"--dir=" + cfg.TsConfigDir,
+		// t3c-generate detects the installed ATS version from here, to decide between records.config and records.yaml.
+		"--trafficserver-home=" + cfg.TsHome,
 	}
 
 	if cfg.LogLocationErr == log.LogLocationNull {

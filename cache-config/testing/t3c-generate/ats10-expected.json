@@ -1,0 +1,35 @@
+{
+  "_comment": "What ATS 10 changed in records, from the ATS 10 upgrade notes and tools/records/convert2yaml.py. Edit freely: the test checks the generated records.yaml against it.",
+  "renamed": {
+    "proxy.config.output.logfile": "proxy.config.output.logfile.name",
+    "proxy.config.exec_thread.autoconfig": "proxy.config.exec_thread.autoconfig.enabled",
+    "proxy.config.hostdb": "proxy.config.hostdb.enabled",
+    "proxy.config.tunnel.prewarm": "proxy.config.tunnel.prewarm.enabled",
+    "proxy.config.ssl.origin_session_cache": "proxy.config.ssl.origin_session_cache.enabled",
+    "proxy.config.ssl.session_cache": "proxy.config.ssl.session_cache.mode",
+    "proxy.config.ssl.TLSv1_3": "proxy.config.ssl.TLSv1_3.enabled",
+    "proxy.config.ssl.client.TLSv1_3": "proxy.config.ssl.client.TLSv1_3.enabled",
+    "proxy.local.incoming_ip_to_bind": "proxy.config.incoming_ip_to_bind",
+    "proxy.local.outgoing_ip_to_bind": "proxy.config.outgoing_ip_to_bind",
+    "proxy.local.http.parent_proxy.disable_connect_tunneling": "proxy.config.http.parent_proxy.disable_connect_tunneling",
+    "proxy.config.http.connect_attempts_max_retries_dead_server": "proxy.config.http.connect_attempts_max_retries_down_server",
+    "proxy.config.http.connect.dead.policy": "proxy.config.http.connect.down.policy"
+  },
+  "removed": [
+    "proxy.config.http.down_server.abort_threshold",
+    "proxy.config.http.parent_proxy.connect_attempts_timeout",
+    "proxy.config.http.post_connect_attempts_timeout",
+    "proxy.config.http.per_server.connection.queue_size",
+    "proxy.config.http.per_server.connection.queue_delay",
+    "proxy.config.http.keepalive_internal_vc"
+  ],
+  "generated": {
+    "_comment": "Records t3c adds itself from the server, not from Parameters (see configdata.json): the outgoing IP, from the server service addresses.",
+    "records.config": [
+      "LOCAL proxy.local.outgoing_ip_to_bind STRING 192.0.2.10 [2001:db8::10]"
+    ],
+    "records.yaml": {
+      "outgoing_ip_to_bind": "192.0.2.10 [2001:db8::10]"
+    }
+  }
+}

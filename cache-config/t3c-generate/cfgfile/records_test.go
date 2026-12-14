@@ -29,8 +29,15 @@ import (
 )
 
 // getRecordsFile gets the given file, for a server whose Profile has the given ATS version
-// (or none, if empty) and a records.config Parameter.
+// (or none, if empty) and a records.config Parameter. The installed ATS version is unknown.
 func getRecordsFile(t *testing.T, fileName string, atsVersion string) (string, string) {
+	t.Helper()
+	return getRecordsFileInstalled(t, fileName, atsVersion, 0)
+}
+
+// getRecordsFileInstalled is like getRecordsFile, but with the given major version of the installed ATS,
+// or 0 if unknown.
+func getRecordsFileInstalled(t *testing.T, fileName string, atsVersion string, installedATSMajorVersion int) (string, string) {
 	t.Helper()
 	toData := MakeFakeTOData()
 	profile := "serverProfile"
@@ -49,7 +56,7 @@ func getRecordsFile(t *testing.T, fileName string, atsVersion string) (string, s
 			Profiles:   []byte(`["` + profile + `"]`),
 		})
 	}
-	text, contentType, _, _, err := GetConfigFile(toData, atscfg.CfgMeta{Name: fileName, Path: "/opt/trafficserver/etc/trafficserver"}, "myhdr", config.Cfg{NoOutgoingIP: true})
+	text, contentType, _, _, err := GetConfigFile(toData, atscfg.CfgMeta{Name: fileName, Path: "/opt/trafficserver/etc/trafficserver"}, "myhdr", config.Cfg{NoOutgoingIP: true, InstalledATSMajorVersion: installedATSMajorVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,5 +100,90 @@ func TestGetConfigFileRecordsYAMLBeforeATS10(t *testing.T) {
 	text, _ := getRecordsFile(t, "records.yaml", "9.1.4-0.el8")
 	if strings.Contains(text, "CONFIG proxy.config") || strings.Contains(text, "records:") {
 		t.Errorf("expected records.yaml for ATS 9 to not be generated from the records.config Parameters, actual: %q", text)
+	}
+}
+
+// TestGetConfigFileRecordsInstalledATS tests the installed ATS decides the records file, in both directions,
+// over the Profile Parameter.
+func TestGetConfigFileRecordsInstalledATS(t *testing.T) {
+	tests := []struct {
+		name         string
+		fileName     string
+		paramVersion string
+		installed    int
+		expectedYAML bool
+	}{
+		{"installed 10, no Parameter", "records.yaml", "", 10, true},
+		{"installed 10, Parameter 9", "records.yaml", "9.1.4-0.el8", 10, true},
+		{"installed 10, Parameter 10", "records.yaml", "10.2.1", 10, true},
+		{"installed 9, Parameter 10", "records.config", "10.2.1", 9, false},
+		{"installed 9, no Parameter", "records.config", "", 9, false},
+		{"installed 9, Parameter 9", "records.config", "9.1.4-0.el8", 9, false},
+	}
+	for _, test := range tests {
+		text, _ := getRecordsFileInstalled(t, test.fileName, test.paramVersion, test.installed)
+		isYAML := strings.Contains(text, "records:\n") && !strings.Contains(text, "CONFIG proxy.config")
+		isConfig := strings.Contains(text, "CONFIG proxy.config.http.connect.dead.policy INT 1\n")
+		if test.expectedYAML && !isYAML {
+			t.Errorf("%v: expected records.yaml YAML, actual: %q", test.name, text)
+		}
+		if !test.expectedYAML && !isConfig {
+			t.Errorf("%v: expected unmodified records.config text, actual: %q", test.name, text)
+		}
+	}
+}
+
+// TestGetConfigFileRecordsYAMLInstalledATS9 tests that records.yaml, requested for a host with ATS 9 installed, is
+// not generated from the records.config Parameters, even if the Profile Parameter says ATS 10.
+func TestGetConfigFileRecordsYAMLInstalledATS9(t *testing.T) {
+	text, _ := getRecordsFileInstalled(t, "records.yaml", "10.2.1", 9)
+	if strings.Contains(text, "CONFIG proxy.config") || strings.Contains(text, "records:") {
+		t.Errorf("expected records.yaml for an installed ATS 9 to not be generated, actual: %q", text)
+	}
+}
+
+// TestGetAllConfigsRecordsFileInstalledATS tests that for the whole list of files, only the records file the installed
+// ATS reads is generated, whatever the Profile Parameter says (the fake server Profile has no ATS version Parameter).
+func TestGetAllConfigsRecordsFileInstalledATS(t *testing.T) {
+	tests := []struct {
+		installed       int
+		expectedFile    string
+		unexpectedFile  string
+		paramATSVersion string
+	}{
+		{10, "records.yaml", "records.config", ""},
+		{10, "records.yaml", "records.config", "9.1.4"},
+		{9, "records.config", "records.yaml", ""},
+		{9, "records.config", "records.yaml", "10.2.1"},
+		{0, "records.config", "records.yaml", ""},
+		{0, "records.yaml", "records.config", "10.2.1"},
+	}
+	for _, test := range tests {
+		toData := MakeFakeTOData()
+		if test.paramATSVersion != "" {
+			profile := "serverProfile"
+			toData.Server.Profile = &profile
+			toData.ServerParams = append(toData.ServerParams, tc.Parameter{
+				ConfigFile: "package",
+				Name:       "trafficserver",
+				Value:      test.paramATSVersion,
+				Profiles:   []byte(`["` + profile + `"]`),
+			})
+		}
+		cfg := config.Cfg{Dir: "/opt/trafficserver/etc/trafficserver", InstalledATSMajorVersion: test.installed}
+		configs, err := GetAllConfigs(toData, cfg)
+		if err != nil {
+			t.Fatalf("installed %v Parameter '%v': getting configs: %v", test.installed, test.paramATSVersion, err)
+		}
+		names := map[string]string{}
+		for _, file := range configs {
+			names[file.Name] = file.Path
+		}
+		if _, ok := names[test.expectedFile]; !ok {
+			t.Errorf("installed %v Parameter '%v': expected %v to be generated, actual files: %v", test.installed, test.paramATSVersion, test.expectedFile, names)
+		}
+		if _, ok := names[test.unexpectedFile]; ok {
+			t.Errorf("installed %v Parameter '%v': expected %v to not be generated, actual files: %v", test.installed, test.paramATSVersion, test.unexpectedFile, names)
+		}
 	}
 }

@@ -52,9 +52,56 @@ const RecordsDotYAMLMinATSMajorVersion = 10
 //
 // If the version cannot be determined, the default version is used, which
 // results in false (records.config).
+//
+// This only considers the Profile Parameter. To also consider the ATS version
+// installed on the host, see ATSUsesRecordsDotYAMLInstalled.
 func ATSUsesRecordsDotYAML(serverParams []tc.Parameter) (bool, []string) {
+	return ATSUsesRecordsDotYAMLInstalled(serverParams, 0)
+}
+
+// ATSUsesRecordsDotYAMLInstalled returns whether the records file is
+// records.yaml (ATS 10 and later) instead of records.config (ATS 9 and
+// earlier), and any warnings.
+//
+// installedATSMajorVersion is the major version of the ATS installed on the
+// host, or 0 if it isn't known. If it is known, it decides, in both directions:
+// ATS 10 gets records.yaml and ATS 9 gets records.config, even if the Profile's
+// 'package' 'trafficserver' Parameter is missing or says otherwise, because
+// only the files the installed ATS actually reads are of any use. ATS 10 refuses
+// to start if a records.config exists.
+//
+// If it isn't known, the Profile Parameter decides.
+func ATSUsesRecordsDotYAMLInstalled(serverParams []tc.Parameter, installedATSMajorVersion int) (bool, []string) {
 	atsMajorVer, warnings := getATSMajorVersion(serverParams)
-	return atsMajorVer >= RecordsDotYAMLMinATSMajorVersion, warnings
+	usesYAML, mismatchWarning := recordsDotYAMLDecision(atsMajorVer, installedATSMajorVersion)
+	if mismatchWarning != "" {
+		warnings = append(warnings, mismatchWarning)
+	}
+	return usesYAML, warnings
+}
+
+// recordsDotYAMLDecision returns whether the records file is records.yaml, given
+// the major version from the Profile Parameter and the major version of the
+// installed ATS, which is 0 if unknown. See ATSUsesRecordsDotYAMLInstalled.
+//
+// If the installed version is known and disagrees with the Profile Parameter about
+// the records file, returns a warning saying which one was followed.
+func recordsDotYAMLDecision(paramATSMajorVersion int, installedATSMajorVersion int) (bool, string) {
+	paramUsesYAML := paramATSMajorVersion >= RecordsDotYAMLMinATSMajorVersion
+	if installedATSMajorVersion <= 0 {
+		return paramUsesYAML, ""
+	}
+
+	installedUsesYAML := installedATSMajorVersion >= RecordsDotYAMLMinATSMajorVersion
+	if installedUsesYAML == paramUsesYAML {
+		return installedUsesYAML, ""
+	}
+
+	recordsFile := RecordsFileName
+	if installedUsesYAML {
+		recordsFile = RecordsYAMLFileName
+	}
+	return installedUsesYAML, "the Profile 'package' 'trafficserver' Parameter is for ATS " + strconv.Itoa(paramATSMajorVersion) + " (or is missing), but the installed ATS is version " + strconv.Itoa(installedATSMajorVersion) + ", generating " + recordsFile + " for the installed ATS"
 }
 
 // recordsYAMLRenamedRecords maps records.config record names, which changed

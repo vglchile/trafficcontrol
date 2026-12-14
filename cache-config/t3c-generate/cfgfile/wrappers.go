@@ -34,9 +34,9 @@ import (
 //
 
 // MakeConfigFilesList returns the list of config files, any warnings, and any error.
-func MakeConfigFilesList(toData *t3cutil.ConfigData, dir string) ([]atscfg.CfgMeta, []string, error) {
+func MakeConfigFilesList(toData *t3cutil.ConfigData, cfg config.Cfg) ([]atscfg.CfgMeta, []string, error) {
 	configFiles, warnings, err := atscfg.MakeConfigFilesList(
-		dir,
+		cfg.Dir,
 		toData.Server,
 		toData.ServerParams,
 		toData.DeliveryServices,
@@ -44,7 +44,7 @@ func MakeConfigFilesList(toData *t3cutil.ConfigData, dir string) ([]atscfg.CfgMe
 		toData.GlobalParams,
 		toData.CacheGroups,
 		toData.Topologies,
-		&atscfg.ConfigFilesListOpts{},
+		&atscfg.ConfigFilesListOpts{InstalledATSMajorVersion: cfg.InstalledATSMajorVersion},
 	)
 	return configFiles, warnings, err
 }
@@ -199,8 +199,10 @@ func MakePluginDotConfig(toData *t3cutil.ConfigData, fileName string, hdrComment
 }
 
 // MakeRecordsDotConfig makes the ATS records file: records.config for ATS 9 and earlier,
-// or records.yaml for ATS 10 and later, depending on the ATS version of the server's Profile.
-// Both are made from the same Parameters and options.
+// or records.yaml for ATS 10 and later. Both are made from the same Parameters and options.
+//
+// The ATS version installed on the host decides, if it was detected (cfg.InstalledATSMajorVersion).
+// Otherwise, the ATS version of the server's Profile does.
 func MakeRecordsDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
 	opts := &atscfg.RecordsConfigOpts{
 		ReleaseViaStr:           cfg.ViaRelease,
@@ -210,7 +212,7 @@ func MakeRecordsDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommen
 	}
 
 	// The version warnings are not returned, because MakeConfigFilesList already logged them.
-	usesYAML, _ := atscfg.ATSUsesRecordsDotYAML(toData.ServerParams)
+	usesYAML, _ := atscfg.ATSUsesRecordsDotYAMLInstalled(toData.ServerParams, cfg.InstalledATSMajorVersion)
 	if usesYAML {
 		return atscfg.MakeRecordsDotYAML(toData.Server, toData.ServerParams, opts)
 	}

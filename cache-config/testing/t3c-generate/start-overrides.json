@@ -1,0 +1,11 @@
+{
+  "proxy.config.http.server_ports": "STRING 8081",
+  "proxy.config.cache.ram_cache.size": "INT 67108864",
+  "proxy.config.net.connections_throttle": "INT 10000",
+  "proxy.config.net.max_connections_in": "INT 10000",
+  "proxy.config.net.max_connections_active_in": "INT 10000",
+  "proxy.config.exec_thread.limit": "INT 2",
+  "proxy.config.accept_threads": "INT 1",
+  "proxy.config.log.max_space_mb_for_logs": "INT 100",
+  "proxy.config.log.max_space_mb_headroom": "INT 10"
+}

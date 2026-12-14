@@ -22,7 +22,6 @@ package atscfg
 import (
 	"errors"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/apache/trafficcontrol/lib/go-tc"
@@ -35,6 +34,13 @@ type CfgMeta struct {
 
 // ConfigFilesListOpts contains settings to configure generation options.
 type ConfigFilesListOpts struct {
+	// InstalledATSMajorVersion is the major version of the ATS installed on the host
+	// the files are generated for, or 0 if it isn't known.
+	//
+	// If it is known, it decides whether the ATS records file is records.config
+	// (ATS 9 and earlier) or records.yaml (ATS 10 and later), instead of the
+	// Profile's 'package' 'trafficserver' Parameter.
+	InstalledATSMajorVersion int
 }
 
 // MakeMetaObj returns the list of config files, any warnings, and any errors.
@@ -76,6 +82,12 @@ func MakeConfigFilesList(
 
 	atsMajorVer, verWarns := getATSMajorVersion(serverParams)
 	warnings = append(warnings, verWarns...)
+
+	// ATS 10 reads records.yaml, and refuses to start if a records.config exists. ATS 9 only reads records.config.
+	recordsYAML, recordsWarn := recordsDotYAMLDecision(atsMajorVer, opt.InstalledATSMajorVersion)
+	if recordsWarn != "" {
+		warnings = append(warnings, recordsWarn)
+	}
 
 	tmURL, tmReverseProxyURL := getTOURLAndReverseProxy(globalParams)
 	if tmURL == "" {
@@ -134,12 +146,11 @@ locationParamsFor:
 			Path: cfgParams.Path,
 		}
 
-		// ATS 10 reads records.yaml, and refuses to start if a records.config exists.
-		// The Profile Parameters are still the records.config ones, so the file
-		// is named records.yaml, in the same location. See MakeRecordsDotYAML.
-		if atsMajorVer >= RecordsDotYAMLMinATSMajorVersion && atsCfg.Name == RecordsFileName {
+		// For ATS 10 the file is named records.yaml, in the same location as the records.config
+		// Parameters say. The Profile Parameters are still the records.config ones. See MakeRecordsDotYAML.
+		if recordsYAML && atsCfg.Name == RecordsFileName {
 			if _, ok := locationParams[RecordsYAMLFileName]; ok {
-				warnings = append(warnings, "server profile had 'location' Parameters for both '"+RecordsFileName+"' and '"+RecordsYAMLFileName+"'; ATS "+strconv.Itoa(atsMajorVer)+" does not use '"+RecordsFileName+"', not including it in meta config! Using the '"+RecordsYAMLFileName+"' location.")
+				warnings = append(warnings, "server profile had 'location' Parameters for both '"+RecordsFileName+"' and '"+RecordsYAMLFileName+"'; this server's ATS does not use '"+RecordsFileName+"', not including it in meta config! Using the '"+RecordsYAMLFileName+"' location.")
 				continue
 			}
 			atsCfg.Name = RecordsYAMLFileName
@@ -148,7 +159,7 @@ locationParamsFor:
 		configFiles = append(configFiles, atsCfg)
 	}
 
-	configFiles, configDirWarns, err := addMetaObjConfigDir(configFiles, configDir, server, tmURL, tmReverseProxyURL, locationParams, uriSignedDSes, dses, cacheGroupArr, topologies, atsMajorVer)
+	configFiles, configDirWarns, err := addMetaObjConfigDir(configFiles, configDir, server, tmURL, tmReverseProxyURL, locationParams, uriSignedDSes, dses, cacheGroupArr, topologies, atsMajorVer, recordsYAML)
 	warnings = append(warnings, configDirWarns...)
 	return configFiles, warnings, err
 }
@@ -170,6 +181,7 @@ func addMetaObjConfigDir(
 	cacheGroupArr []tc.CacheGroupNullable,
 	topologies []tc.Topology,
 	atsMajorVer int,
+	recordsYAML bool, // whether the server's ATS uses records.yaml instead of records.config
 ) ([]CfgMeta, []string, error) {
 	warnings := []string{}
 
@@ -192,7 +204,7 @@ func addMetaObjConfigDir(
 	// If they don't exist, create them.
 	// If they exist with a relative path, prepend configDir.
 	// If any exist with a relative path, or don't exist, and configDir is empty, return an error.
-	for _, fileName := range requiredFiles(atsMajorVer) {
+	for _, fileName := range requiredFilesWithRecords(atsMajorVer, recordsYAML) {
 		if _, ok := configFilesM[fileName]; ok {
 			continue
 		}
@@ -442,6 +454,26 @@ func requiredFiles(atsMajorVer int) []string {
 		return requiredFiles9()
 	}
 	return requiredFiles8()
+}
+
+// requiredFilesWithRecords returns requiredFiles, with the ATS records file
+// being records.yaml if recordsYAML, or records.config otherwise.
+//
+// The required files are decided by the Profile's ATS version, but which records
+// file the server needs is decided by the installed ATS, if it's known. See ATSUsesRecordsDotYAMLInstalled.
+func requiredFilesWithRecords(atsMajorVer int, recordsYAML bool) []string {
+	recordsFile := RecordsFileName
+	if recordsYAML {
+		recordsFile = RecordsYAMLFileName
+	}
+	files := []string{}
+	for _, file := range requiredFiles(atsMajorVer) {
+		if file == RecordsFileName || file == RecordsYAMLFileName {
+			file = recordsFile
+		}
+		files = append(files, file)
+	}
+	return files
 }
 
 // requiredFiles8 the list of config files required by ATS 8.
