@@ -68,7 +68,7 @@ cmake -S . -B build -G Ninja \
 cmake --build build %{?_smp_mflags}
 # The plugin verify tests run traffic_server, which needs its install prefix
 # (/opt/trafficserver) to exist. The build runs as root in a throwaway container,
-# so install there for the tests; the RPM itself is still built from %install.
+# so install there for the tests; the RPM itself is still built from the staged install below.
 cmake --install build
 ctest --test-dir build --output-on-failure %{?_smp_mflags}
 

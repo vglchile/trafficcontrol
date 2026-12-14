@@ -24,9 +24,9 @@
 name: Build ATS 9
 
 on:
-  push:
-    branches:
-    - 'upgrade/ats**'
+  # push:
+  #   branches:
+  #   - 'upgrade/ats**'
   workflow_dispatch:
 
 permissions:
