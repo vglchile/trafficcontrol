@@ -48,6 +48,11 @@ type RemapDotConfigOpts struct {
 	// generated for, or 0 if it isn't known. If it is known, it is used instead of the version of the
 	// Profile's 'package' 'trafficserver' Parameter, with a warning if they differ. See ATSMajorVersionWithInstalled.
 	InstalledATSMajorVersion int
+
+	// Servers is the list of servers in the CDN. It is used for mapper child-edge discovery on Mids:
+	// a Mid needs the hostnames of its child Edges to accept their mapper requests.
+	// If nil, Mids generate no mapper rules.
+	Servers []Server
 }
 
 func MakeRemapDotConfig(
@@ -120,6 +125,18 @@ func MakeRemapDotConfig(
 	typeWarns := []string{}
 	if tc.CacheTypeFromString(server.Type) == tc.CacheTypeMid {
 		txt, typeWarns, err = getServerConfigRemapDotConfigForMid(atsMajorVersion, dsProfilesConfigParams, dses, dsRegexes, hdr, server, nameTopologies, cacheGroups, serverCapabilities, dsRequiredCapabilities)
+		if err == nil {
+			mapperTxt, mapperWarns, mapperErr := getMidMapperRemapLines(atsMajorVersion, dsProfilesConfigParams, dses, dsRegexes, server, opt.Servers, dss, cacheGroups, cdnDomain, mapperMode, mapperRules)
+			typeWarns = append(typeWarns, mapperWarns...)
+			err = mapperErr
+			if mapperTxt != "" {
+				if mapperModeName, _ := parseMapperMode(mapperMode); mapperModeName == "prepend" {
+					txt = hdr + "\n### Mapper ###\n\n" + mapperTxt + "\n### ATC ###\n\n" + strings.TrimPrefix(txt, hdr)
+				} else {
+					txt = hdr + "\n### ATC ###\n\n" + strings.TrimPrefix(txt, hdr) + "\n### Mapper ###\n\n" + mapperTxt
+				}
+			}
+		}
 	} else {
 		txt, typeWarns, err = getServerConfigRemapDotConfigForEdge(dsProfilesConfigParams, serverPackageParamData, dses, dsRegexes, atsMajorVersion, hdr, server, nameTopologies, cacheGroups, serverCapabilities, dsRequiredCapabilities, cdnDomain, mapperMode, mapperRules)
 	}
@@ -320,6 +337,130 @@ func getServerConfigRemapDotConfigForMid(
 	text := header
 	text += strings.Join(textLines, "")
 	return text, warnings, nil
+}
+
+// getMidMapperRemapLines returns the mapper remap lines for a Mid, any warnings, and any error.
+// Mapper rules on an Edge with Mid parents are split in two stages (Edge -> Mid -> Destination). The Edge forwards
+// non-playlist requests with its own mapper host '<edgeHost>.<xmlid>.<cdnDomain>', so the Mid maps each child Edge's
+// mapper host to its own '<midHost>.<xmlid>.<cdnDomain>', which its parent.config then sends to the destination.
+// Only non-topology DSes and "map" type rules are handled; Mids get no playlist-specific rules.
+func getMidMapperRemapLines(
+	atsMajorVersion int,
+	profilesConfigParams map[int][]tc.Parameter,
+	dses []DeliveryService,
+	dsRegexes map[tc.DeliveryServiceName][]tc.DeliveryServiceRegex,
+	server *Server,
+	servers []Server,
+	dss []DeliveryServiceServer,
+	cacheGroups map[tc.CacheGroupName]tc.CacheGroupNullable,
+	cdnDomain string,
+	mapperMode string,
+	mapperRules map[string][]mapperRule,
+) (string, []string, error) {
+	warnings := []string{}
+	mapperModeName, _ := parseMapperMode(mapperMode)
+	if mapperModeName == "" || mapperModeName == "none" || len(mapperRules) == 0 {
+		return "", warnings, nil
+	}
+
+	rawLines := []string{}
+	text := ""
+	for _, ds := range dses {
+		rules, ok := mapperRules[*ds.XMLID]
+		if !ok || *ds.Topology != "" || *ds.Type == tc.DSTypeAnyMap {
+			continue
+		}
+		children := mapperChildEdges(server, servers, cacheGroups, dss, *ds.ID)
+		if len(children) == 0 {
+			continue
+		}
+		regexes := dsRegexes[tc.DeliveryServiceName(*ds.XMLID)]
+		midFQDNs, err := getDSRequestFQDNs(&ds, regexes, server, cdnDomain)
+		if err != nil {
+			warnings = append(warnings, "error getting ds '"+*ds.XMLID+"' mid mapper request fqdns, skipping! Error: "+err.Error())
+			continue
+		}
+		var dsConfigParamsMap map[string][]tc.Parameter
+		if ds.ProfileID != nil {
+			dsConfigParamsMap = classifyConfigParams(profilesConfigParams[*ds.ProfileID])
+		}
+
+		for _, child := range children {
+			child := child
+			childFQDNs, err := getDSRequestFQDNs(&ds, regexes, &child, cdnDomain)
+			if err != nil {
+				warnings = append(warnings, "error getting ds '"+*ds.XMLID+"' request fqdns for child edge '"+*child.HostName+"', skipping! Error: "+err.Error())
+				continue
+			}
+			if len(childFQDNs) != len(midFQDNs) {
+				warnings = append(warnings, "ds '"+*ds.XMLID+"' request fqdns for child edge '"+*child.HostName+"' do not match the mid's, skipping!")
+				continue
+			}
+			for i, childFQDN := range childFQDNs {
+				for _, rule := range rules {
+					if rule.RuleType != "map" {
+						continue // redirect rules are answered by the Edge, they never reach the Mid
+					}
+					requestSchemes := []string{rule.RequestScheme}
+					if rule.LegacyShortFormat {
+						requestSchemes = []string{"http", "https"}
+					}
+					for _, requestScheme := range requestSchemes {
+						portStr := ""
+						if !rule.LegacyShortFormat && rule.RequestPort != "" {
+							portStr = ":" + rule.RequestPort
+						}
+						mapFrom, err := appendPathToURL(requestScheme+"://"+childFQDN+portStr, rule.OriginPathNoPlaylist)
+						if err != nil {
+							return "", warnings, errors.New("adding origin URL path to mid mapper remap source: " + err.Error())
+						}
+						mapTo, err := appendPathToURL(requestScheme+"://"+midFQDNs[i]+portStr, rule.OriginPathNoPlaylist)
+						if err != nil {
+							return "", warnings, errors.New("adding origin URL path to mid mapper remap target: " + err.Error())
+						}
+						line, lineWarns := buildMidMapperRemapLine(atsMajorVersion, ds, mapFrom, mapTo, dsConfigParamsMap)
+						warnings = append(warnings, lineWarns...)
+						if mappingExists(rawLines, line) {
+							warnings = append(warnings, "mid mapper rule '"+line+"' already exists, skipping")
+							continue
+						}
+						rawLines = append(rawLines, line)
+						text += line + "\n"
+					}
+				}
+			}
+		}
+	}
+	return text, warnings, nil
+}
+
+// buildMidMapperRemapLine builds a mapper remap line for a Mid, with the same plugins as regular Mid remap lines
+// (mid header rewrite, cachekey and cache_range_requests). Edge-only plugins such as url_sig are not added.
+func buildMidMapperRemapLine(atsMajorVersion int, ds DeliveryService, mapFrom string, mapTo string, dsConfigParamsMap map[string][]tc.Parameter) (string, []string) {
+	warnings := []string{}
+	mapTo, sanitizationWarnings := sanitizeToUrlTrailingSlash(mapFrom, mapTo)
+	warnings = append(warnings, sanitizationWarnings...)
+
+	text := "map\t" + mapFrom + "     " + mapTo
+	if (ds.MidHeaderRewrite != nil && *ds.MidHeaderRewrite != "") || (ds.MaxOriginConnections != nil && *ds.MaxOriginConnections > 0) || (ds.ServiceCategory != nil && *ds.ServiceCategory != "") {
+		text += ` @plugin=header_rewrite.so @pparam=` + midHeaderRewriteConfigFileName(*ds.XMLID)
+	}
+
+	cachekeyArgs := ""
+	if ds.QStringIgnore != nil && *ds.QStringIgnore == tc.QueryStringIgnoreIgnoreInCacheKeyAndPassUp {
+		cachekeyArgs = getQStringIgnoreRemap(atsMajorVersion)
+	}
+	if 0 < len(dsConfigParamsMap) {
+		cachekeyArgs += cachekeyArgsFor(dsConfigParamsMap, &warnings)
+	}
+	if cachekeyArgs != "" {
+		text += " @plugin=cachekey.so" + cachekeyArgs
+	}
+
+	if ds.RangeRequestHandling != nil && (*ds.RangeRequestHandling == tc.RangeRequestHandlingCacheRangeRequest || *ds.RangeRequestHandling == tc.RangeRequestHandlingSlice) {
+		text += " @plugin=cache_range_requests.so" + paramsStringFor(dsConfigParamsMap["cache_range_requests.pparam"], &warnings)
+	}
+	return text, warnings
 }
 
 // getServerConfigRemapDotConfigForEdge returns the remap lines, any warnings, and any error.

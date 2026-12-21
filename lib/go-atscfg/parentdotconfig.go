@@ -286,6 +286,18 @@ func MakeParentDotConfig(
 	dsOrigins, dsOriginWarns := makeDSOrigins(dss, dses, servers)
 	warnings = append(warnings, dsOriginWarns...)
 
+	// VGL Mapper Support: an Edge with Mid parents splits mapper rules in two stages (Edge -> Mid -> Destination).
+	serverIsMid := isMidServer(server)
+	edgeHasMidParents := false
+	if !serverIsMid && !cacheIsTopLevel {
+		for _, sv := range cgServers {
+			if strings.HasPrefix(sv.Type, tc.MidTypePrefix) {
+				edgeHasMidParents = true
+				break
+			}
+		}
+	}
+
 	for _, ds := range dses {
 		if ds.XMLID == nil || *ds.XMLID == "" {
 			warnings = append(warnings, "got ds with missing XMLID, skipping!")
@@ -324,8 +336,16 @@ func MakeParentDotConfig(
 		// 	continue
 		// }
 
-		// VGL Mapper Support Block: generate additional parent line if this DS matches a mapper rule
+		// VGL Mapper Support Block: generate additional parent line if this DS matches a mapper rule.
+		// Non-topology DSes on an Edge with Mid parents split the rule in two stages (Edge -> Mid -> Destination):
+		// the Edge sends playlists straight to the insertion ring and everything else to its Mids, and the Mid
+		// (which only writes lines for DSes it has child Edges for) sends to the destination, without playlist rules.
 		rules, ok := mapperRules[*ds.XMLID]
+		dsHasTopology := ds.Topology != nil && *ds.Topology != ""
+		mapperEdgeToMid := edgeHasMidParents && !dsHasTopology
+		if ok && serverIsMid && (dsHasTopology || len(mapperChildEdges(server, servers, cacheGroups, dss, *ds.ID)) == 0) {
+			ok = false
+		}
 		if ok {
 			mapperDestDomain := *server.HostName + "." + *ds.XMLID + "." + serverCDNDomain
 			for _, rule := range rules {
@@ -347,7 +367,7 @@ func MakeParentDotConfig(
 					prefixLineNoPlaylist = ""
 				}
 				// if rule.Insertion && (rule.OriginPath != rule.OriginPathNoPlaylist) {
-				if rule.Insertion {
+				if rule.Insertion && !serverIsMid {
 					insertionParent := strings.Join(rule.InsertionRing, ",")
 					insertionProxySuffix := ""
 					if !rule.InserterIsProxy {
@@ -366,12 +386,20 @@ func MakeParentDotConfig(
 						warnings = append(warnings, "mapper parent rule '"+mapperLine+"' already exists, skipping to avoid overlap with mapper parent config rules")
 					}
 				}
-				backupParent := strings.Join(rule.Backups, ",")
-				backupProxySuffix := ""
-				if !rule.BackupIsProxy {
-					backupProxySuffix = " parent_is_proxy=false"
+				mapperLine := ""
+				if mapperEdgeToMid {
+					// Mid parents are proxies, so parent_is_proxy keeps its default (true).
+					parents, secondaryParents, parentWarns := getParentStrs(&ds, dsRequiredCapabilities, parentInfos[deliveryServicesAllParentsKey], atsMajorVer, dsParams.TryAllPrimariesBeforeSecondary)
+					warnings = append(warnings, parentWarns...)
+					mapperLine = "dest_host=" + mapperDestDomain + prefixLineNoPlaylist + " scheme=" + rule.RequestScheme + " " + parents + secondaryParents + " round_robin=consistent_hash go_direct=false"
+				} else {
+					backupParent := strings.Join(rule.Backups, ",")
+					backupProxySuffix := ""
+					if !rule.BackupIsProxy {
+						backupProxySuffix = " parent_is_proxy=false"
+					}
+					mapperLine = "dest_host=" + mapperDestDomain + prefixLineNoPlaylist + " scheme=" + rule.RequestScheme + " parent=\"" + backupParent + "\" go_direct=false" + backupProxySuffix + ignoreSelfDetect
 				}
-				mapperLine := "dest_host=" + mapperDestDomain + prefixLineNoPlaylist + " scheme=" + rule.RequestScheme + " parent=\"" + backupParent + "\" go_direct=false" + backupProxySuffix + ignoreSelfDetect
 				// mapperLine += "dest_host=" + rule.OriginFQDN + prefixLineNoPlaylist + " scheme=https parent=\"" + backupParent + "\" go_direct=true" + backupProxySuffix + ignoreSelfDetect + "\n"
 				if !mappingExists(mapperParentRawLines, mapperLine) {
 					mapperParentRawLines = append(mapperParentRawLines, mapperLine)

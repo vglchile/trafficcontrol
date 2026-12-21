@@ -233,7 +233,7 @@ func MakeRegexRevalidateDotConfig(toData *t3cutil.ConfigData, fileName string, h
 }
 
 func MakeRemapDotConfig(toData *t3cutil.ConfigData, fileName string, hdrCommentTxt string, cfg config.Cfg) (atscfg.Cfg, error) {
-	opts := &atscfg.RemapDotConfigOpts{HdrComment: hdrCommentTxt, InstalledATSMajorVersion: cfg.InstalledATSMajorVersion}
+	opts := &atscfg.RemapDotConfigOpts{HdrComment: hdrCommentTxt, InstalledATSMajorVersion: cfg.InstalledATSMajorVersion, Servers: toData.Servers}
 	return atscfg.MakeRemapDotConfig(
 		toData.Server,
 		toData.DeliveryServices,

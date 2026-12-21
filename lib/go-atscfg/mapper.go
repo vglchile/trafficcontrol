@@ -3,8 +3,11 @@ package atscfg
 import (
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/apache/trafficcontrol/lib/go-tc"
 )
 
 type mapperRule struct {
@@ -279,4 +282,46 @@ func mappingExists(rawMappingList []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// isMidServer returns whether the server is a Mid type cache.
+func isMidServer(server *Server) bool {
+	return strings.HasPrefix(server.Type, tc.MidTypePrefix)
+}
+
+// mapperChildEdges returns the Edge caches that have the given Mid's cachegroup as their parent or
+// secondary parent cachegroup, are in the Mid's CDN, and are assigned to the Delivery Service dsID.
+// No status filter is applied: lines for a child Edge that is down are harmless.
+// The result is sorted by hostname, so generated output is deterministic.
+func mapperChildEdges(mid *Server, servers []Server, cacheGroups map[tc.CacheGroupName]tc.CacheGroupNullable, dss []DeliveryServiceServer, dsID int) []Server {
+	if mid == nil || mid.Cachegroup == nil || mid.CDNName == nil {
+		return nil
+	}
+	assigned := map[int]struct{}{}
+	for _, ds := range dss {
+		if ds.DeliveryService == dsID {
+			assigned[ds.Server] = struct{}{}
+		}
+	}
+	children := []Server{}
+	for _, sv := range servers {
+		if sv.ID == nil || sv.HostName == nil || *sv.HostName == "" || sv.Cachegroup == nil || sv.CDNName == nil {
+			continue
+		}
+		if !strings.HasPrefix(sv.Type, tc.EdgeTypePrefix) || *sv.CDNName != *mid.CDNName {
+			continue
+		}
+		if _, ok := assigned[*sv.ID]; !ok {
+			continue
+		}
+		cg, ok := cacheGroups[tc.CacheGroupName(*sv.Cachegroup)]
+		if !ok {
+			continue
+		}
+		if (cg.ParentName != nil && *cg.ParentName == *mid.Cachegroup) || (cg.SecondaryParentName != nil && *cg.SecondaryParentName == *mid.Cachegroup) {
+			children = append(children, sv)
+		}
+	}
+	sort.Slice(children, func(i, j int) bool { return *children[i].HostName < *children[j].HostName })
+	return children
 }
