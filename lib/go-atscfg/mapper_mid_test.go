@@ -97,7 +97,14 @@ func makeMapperMidFixture(mapperMode string, mapperMap string) mapperMidFixture 
 	return f
 }
 
-const mapperMidTestRule = "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net true http://inserter.example.net false false"
+// mapperMidTestRule has BackupIsProxy=true, so it is split in two stages on an Edge with Mid parents.
+const mapperMidTestRule = "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net true http://inserter.example.net true false"
+
+// mapperDirectTestRule has BackupIsProxy=false, so the Edge keeps going straight to the destination.
+const mapperDirectTestRule = "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net true http://inserter.example.net false false"
+
+// mapperHTTPSTestRule is an https rule with BackupIsProxy=true.
+const mapperHTTPSTestRule = "0 ds-mapper map 2 443 https://origin.example.net/live/channel.m3u8 https://backup.example.net true https://inserter.example.net true false"
 
 func (f mapperMidFixture) parentText(t *testing.T, server *Server) string {
 	t.Helper()
@@ -117,72 +124,230 @@ func (f mapperMidFixture) remapText(t *testing.T, server *Server, servers []Serv
 	return cfg.Text
 }
 
+func assertContains(t *testing.T, txt string, expected string, msg string) {
+	t.Helper()
+	if !strings.Contains(txt, expected) {
+		t.Errorf("%s\nexpected: %s\nactual: %s", msg, expected, txt)
+	}
+}
+
+func assertNotContains(t *testing.T, txt string, unexpected string, msg string) {
+	t.Helper()
+	if strings.Contains(txt, unexpected) {
+		t.Errorf("%s\nunexpected: %s\nactual: %s", msg, unexpected, txt)
+	}
+}
+
+// Edge parent.config
+
 func TestMapperParentEdgeWithMidParents(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
 	txt := f.parentText(t, f.edge)
 
-	expectedInsertion := `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live suffix=.m3u8 scheme=http parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`
-	if !strings.Contains(txt, expectedInsertion) {
-		t.Errorf("expected playlist line to keep going to the insertion ring, actual: %s", txt)
-	}
-	expectedBackup := `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="mymid0.mydomain.example.net:80|0.999;" round_robin=consistent_hash go_direct=false`
-	if !strings.Contains(txt, expectedBackup) {
-		t.Errorf("expected non-playlist line to go to the Mid parents, actual: %s", txt)
-	}
-	if strings.Contains(txt, "backup.example.net") {
-		t.Errorf("did not expect the Edge to go to the backups when it has Mid parents, actual: %s", txt)
-	}
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live suffix=.m3u8 parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`+"\n",
+		"expected the playlist line on the origin host, without scheme, to the insertion ring")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="mymid0.mydomain.example.net:80|0.999;" round_robin=strict go_direct=false parent_is_proxy=true`+"\n",
+		"expected the non-playlist line on the origin host, without scheme, to the Mids")
+	assertNotContains(t, txt, "myserver.ds-mapper.cdndomain.example", "did not expect the Edge's mapper host")
+	assertNotContains(t, txt, "backup.example.net", "did not expect the backups on an Edge with Mid parents")
+	assertNotContains(t, txt, "scheme=", "did not expect scheme on two-stage lines")
+}
+
+func TestMapperParentEdgeWithMidParentsHTTPS(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperHTTPSTestRule)
+	txt := f.parentText(t, f.edge)
+
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="mymid0.mydomain.example.net:80|0.999;" round_robin=strict go_direct=false parent_is_proxy=true`,
+		"expected an https rule to also go to the Mids")
+	assertNotContains(t, txt, "scheme=", "did not expect scheme on two-stage lines: the remapped request is http")
+}
+
+func TestMapperParentEdgeWithMidParentsBackupNotProxy(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperDirectTestRule)
+	txt := f.parentText(t, f.edge)
+
+	// unchanged: straight to the destination, on the Edge's mapper host
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live suffix=.m3u8 scheme=http parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`,
+		"expected the playlist line to be unchanged")
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false ignore_self_detect=true`,
+		"expected the non-playlist line to go to the backups")
+	assertNotContains(t, txt, "mymid0.mydomain.example.net:80|0.999;\" round_robin=strict", "did not expect the mapper line to go to the Mids")
 }
 
 func TestMapperParentEdgeWithoutMidParents(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
-	// the parent cachegroup holds an Edge, not a Mid: behaviour is unchanged
-	f.servers[1].Type = "EDGE"
+	f.servers[1].Type = "EDGE" // the parent cachegroup holds an Edge, not a Mid
 	txt := f.parentText(t, f.edge)
 
-	expectedBackup := `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false ignore_self_detect=true`
-	if !strings.Contains(txt, expectedBackup) {
-		t.Errorf("expected non-playlist line to go to the backups, actual: %s", txt)
-	}
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80" go_direct=false ignore_self_detect=true`,
+		"expected the non-playlist line to go to the backups")
 }
+
+func TestMapperParentEdgeMidParentsOffline(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperMidTestRule)
+	offline := string(tc.CacheStatusOffline)
+	f.servers[1].Status = &offline
+	txt := f.parentText(t, f.edge)
+
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80"`,
+		"expected an Edge whose Mids are offline to go to the backups")
+}
+
+func TestMapperParentEdgeDuplicateParents(t *testing.T) {
+	// backups and inserters repeat hosts, and include the origin, which is also added as the last parent of both
+	rule := "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net,http://origin.example.net,http://backup.example.net:80 true http://inserter.example.net,http://inserter.example.net,http://origin.example.net false false"
+	f := makeMapperMidFixture("prepend", rule)
+	f.servers[1].Type = "EDGE" // no Mid parents
+	txt := f.parentText(t, f.edge)
+
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live suffix=.m3u8 scheme=http parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`,
+		"expected the playlist line without duplicate parents")
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false ignore_self_detect=true`,
+		"expected the backup line without duplicate parents")
+}
+
+func TestMapperParentEdgeNoDuplicatesAcrossSchemes(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperMidTestRule+"\n"+mapperHTTPSTestRule)
+	txt := f.parentText(t, f.edge)
+
+	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live suffix=.m3u8 "); count != 1 {
+		t.Errorf("expected exactly 1 playlist line, got %d in: %s", count, txt)
+	}
+	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live parent="); count != 1 {
+		t.Errorf("expected exactly 1 non-playlist line, got %d in: %s", count, txt)
+	}
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live suffix=.m3u8 parent="inserter.example.net:80,origin.example.net:80"`, "expected the first rule's playlist line to be kept")
+}
+
+// Mid parent.config
 
 func TestMapperParentMid(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
 	txt := f.parentText(t, f.mid)
 
-	expectedBackup := `dest_host=mymid0.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false ignore_self_detect=true`
-	if !strings.Contains(txt, expectedBackup) {
-		t.Errorf("expected Mid non-playlist line to go to the backups, actual: %s", txt)
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:80" round_robin=strict go_direct=false parent_is_proxy=false`+"\n",
+		"expected the Mid line on the origin host to the proxy backups")
+	assertNotContains(t, txt, "suffix=.m3u8", "did not expect playlist lines on a Mid")
+	assertNotContains(t, txt, "scheme=", "did not expect scheme on Mid lines")
+	assertNotContains(t, txt, "mymid0.ds-mapper", "did not expect the Mid's mapper host")
+}
+
+func TestMapperParentMidHTTPS(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperHTTPSTestRule)
+	txt := f.parentText(t, f.mid)
+
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:443" round_robin=strict go_direct=false parent_is_proxy=false`,
+		"expected the Mid line for an https rule")
+	assertNotContains(t, txt, "scheme=", "did not expect scheme on Mid lines")
+}
+
+func TestMapperParentMidBackupNotProxy(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperDirectTestRule)
+	txt := f.parentText(t, f.mid)
+	assertNotContains(t, txt, "dest_host=", "did not expect Mid lines for a rule without BackupIsProxy")
+}
+
+func TestMapperParentMidDuplicateParents(t *testing.T) {
+	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net,http://backup2.example.net,http://backup.example.net:80 true http://inserter.example.net true false")
+	txt := f.parentText(t, f.mid)
+
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:80,backup2.example.net:80" round_robin=strict`,
+		"expected Mid parents without duplicates")
+}
+
+func TestMapperParentMidNoDuplicatesAcrossSchemes(t *testing.T) {
+	f := makeMapperMidFixture("prepend", strings.Join([]string{
+		mapperMidTestRule,
+		mapperHTTPSTestRule,
+		"0 ds-mapper map 1 80 http://origin.example.net/vod/movie.m3u8 http://backup.example.net true http://inserter.example.net true false",
+	}, "\n"))
+	txt := f.parentText(t, f.mid)
+
+	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live "); count != 1 {
+		t.Errorf("expected exactly 1 Mid line for /live, got %d in: %s", count, txt)
 	}
-	if strings.Contains(txt, "suffix=.m3u8") {
-		t.Errorf("did not expect playlist lines on a Mid, actual: %s", txt)
-	}
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:80"`, "expected the first rule's Mid line to be kept")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/vod parent="backup.example.net:80"`, "expected a Mid line for a different path")
+
+	// the Mid's remap.config keeps the same (first) rule for the same path
+	remapTxt := f.remapText(t, f.mid, f.servers)
+	assertContains(t, remapTxt, "map\thttp://origin.example.net/live     http://origin.example.net/live ", "expected the Mid remap.config to keep the first rule for /live")
+	assertNotContains(t, remapTxt, "https://origin.example.net/live", "did not expect a second Mid remap line for /live")
 }
 
 func TestMapperParentMidWithoutChildEdges(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
 	f.dss = []DeliveryServiceServer{} // no Edge child is assigned to the DS
 	txt := f.parentText(t, f.mid)
+	assertNotContains(t, txt, "dest_host=", "did not expect mapper lines on a Mid without child Edges")
+}
 
-	if strings.Contains(txt, "dest_host=") {
-		t.Errorf("did not expect mapper lines on a Mid without child Edges, actual: %s", txt)
+func TestUniqueMapperParents(t *testing.T) {
+	actual := strings.Join(uniqueMapperParents([]string{"a:80", "b:80", "A:80", " a:80 ", "", "b:443", "b:80"}), ",")
+	if expected := "a:80,b:80,b:443"; actual != expected {
+		t.Errorf("expected '%s', actual '%s'", expected, actual)
 	}
 }
+
+// Edge remap.config
+
+func TestMapperRemapEdgeWithMidParents(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperMidTestRule)
+	txt := f.remapText(t, f.edge, f.servers)
+
+	assertContains(t, txt, "map\thttp://myserver.ds-mapper.cdndomain.example/live     http://origin.example.net/live @plugin=",
+		"expected the Edge to remap to the rule's origin over http")
+}
+
+func TestMapperRemapEdgeWithMidParentsHTTPS(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperHTTPSTestRule)
+	txt := f.remapText(t, f.edge, f.servers)
+
+	assertContains(t, txt, "map\thttps://myserver.ds-mapper.cdndomain.example/live     http://origin.example.net/live @plugin=",
+		"expected the Edge to remap an https request to the rule's origin over http")
+}
+
+func TestMapperRemapEdgeWithMidParentsBackupNotProxy(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperDirectTestRule)
+	txt := f.remapText(t, f.edge, f.servers)
+
+	assertContains(t, txt, "map\thttp://myserver.ds-mapper.cdndomain.example/live     http://myserver.ds-mapper.cdndomain.example/live @plugin=",
+		"expected the Edge to keep its identity mapper remap")
+}
+
+func TestMapperRemapEdgeWithoutMidParents(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperMidTestRule)
+	f.servers[1].Type = "EDGE"
+	txt := f.remapText(t, f.edge, f.servers)
+
+	assertContains(t, txt, "map\thttp://myserver.ds-mapper.cdndomain.example/live     http://myserver.ds-mapper.cdndomain.example/live @plugin=",
+		"expected the Edge to keep its identity mapper remap")
+
+	// no server list: no Mid parents can be found
+	txt = f.remapText(t, f.edge, nil)
+	assertContains(t, txt, "map\thttp://myserver.ds-mapper.cdndomain.example/live     http://myserver.ds-mapper.cdndomain.example/live @plugin=",
+		"expected the Edge to keep its identity mapper remap without a server list")
+}
+
+func TestMapperRemapEdgeWithMidParentsOriginPort(t *testing.T) {
+	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 8080 http://origin.example.net:8081/live/channel.m3u8 http://backup.example.net true http://inserter.example.net true false")
+	txt := f.remapText(t, f.edge, f.servers)
+
+	assertContains(t, txt, "map\thttp://myserver.ds-mapper.cdndomain.example:8080/live     http://origin.example.net:8081/live @plugin=",
+		"expected the Edge to remap the request port to the origin port")
+}
+
+// Mid remap.config
 
 func TestMapperRemapMid(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
 	txt := f.remapText(t, f.mid, f.servers)
 
-	expected := "map\thttp://myserver.ds-mapper.cdndomain.example/live     http://mymid0.ds-mapper.cdndomain.example/live @plugin=header_rewrite.so @pparam=hdr_rw_mid_ds-mapper.config\n"
-	if !strings.Contains(txt, expected) {
-		t.Errorf("expected Mid mapper line for the child Edge, actual: %s", txt)
-	}
-	if strings.Contains(txt, "otheredge") {
-		t.Errorf("did not expect a mapper line for an Edge that is not a child of the Mid, actual: %s", txt)
-	}
-	if strings.Contains(txt, "url_sig") || strings.Contains(txt, "m3u8") {
-		t.Errorf("did not expect Edge plugins or playlist lines on a Mid, actual: %s", txt)
-	}
+	assertContains(t, txt, "map\thttp://origin.example.net/live     http://origin.example.net/live @plugin=header_rewrite.so @pparam=hdr_rw_mid_ds-mapper.config\n",
+		"expected the Mid to map the rule's origin to itself")
+	assertNotContains(t, txt, ".ds-mapper.cdndomain.example", "did not expect CDN mapper hostnames on Mid lines")
+	assertNotContains(t, txt, "url_sig", "did not expect Edge plugins on a Mid")
+	assertNotContains(t, txt, "m3u8", "did not expect playlist lines on a Mid")
 	if mapperIdx, atcIdx := strings.Index(txt, "### Mapper ###"), strings.Index(txt, "### ATC ###"); mapperIdx < 0 || atcIdx < 0 || mapperIdx > atcIdx {
 		t.Errorf("expected the Mapper section before the ATC section in prepend mode, actual: %s", txt)
 	}
@@ -196,40 +361,44 @@ func TestMapperRemapMidAppend(t *testing.T) {
 	}
 }
 
-func TestMapperRemapMidRequestPort(t *testing.T) {
-	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 8080 http://origin.example.net/live/channel.m3u8 http://backup.example.net true http://inserter.example.net false false")
+func TestMapperRemapMidHTTPS(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperHTTPSTestRule)
 	txt := f.remapText(t, f.mid, f.servers)
 
-	expected := "map\thttp://myserver.ds-mapper.cdndomain.example:8080/live     http://mymid0.ds-mapper.cdndomain.example:8080/live "
-	if !strings.Contains(txt, expected) {
-		t.Errorf("expected Mid mapper line with request port, actual: %s", txt)
-	}
+	assertContains(t, txt, "map\thttp://origin.example.net/live     https://origin.example.net/live ",
+		"expected the Mid to map http to the rule's https scheme")
+	assertNotContains(t, txt, "map\thttps://", "did not expect an https remap source on a Mid")
 }
 
-func TestMapperRemapMidLegacy(t *testing.T) {
-	f := makeMapperMidFixture("prepend 1", "0 ds-mapper http://origin.example.net/live/channel.m3u8 http://backup.example.net unused")
+func TestMapperRemapMidOriginPort(t *testing.T) {
+	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 8080 http://origin.example.net:8081/live/channel.m3u8 http://backup.example.net true http://inserter.example.net true false")
 	txt := f.remapText(t, f.mid, f.servers)
 
-	for _, scheme := range []string{"http", "https"} {
-		expected := "map\t" + scheme + "://myserver.ds-mapper.cdndomain.example/live     " + scheme + "://mymid0.ds-mapper.cdndomain.example/live "
-		if !strings.Contains(txt, expected) {
-			t.Errorf("expected legacy Mid mapper line for %s, actual: %s", scheme, txt)
-		}
-	}
+	assertContains(t, txt, "map\thttp://origin.example.net:8081/live     http://origin.example.net:8081/live ", "expected the Mid line with the origin port")
+	assertNotContains(t, txt, ":8080", "did not expect the request port on Mid lines")
+}
+
+func TestMapperRemapMidBackupNotProxy(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperDirectTestRule)
+	txt := f.remapText(t, f.mid, f.servers)
+	assertNotContains(t, txt, "### Mapper ###", "did not expect Mid lines for a rule without BackupIsProxy")
 }
 
 func TestMapperRemapMidRedirect(t *testing.T) {
 	f := makeMapperMidFixture("prepend", "0 ds-mapper redirect 1 80 /live/channel.m3u8 http://origin.example.net/live/channel.m3u8")
 	txt := f.remapText(t, f.mid, f.servers)
-	if strings.Contains(txt, "### Mapper ###") || strings.Contains(txt, "redirect") {
-		t.Errorf("did not expect Mid mapper lines for a redirect rule, actual: %s", txt)
-	}
+	assertNotContains(t, txt, "### Mapper ###", "did not expect Mid lines for a redirect rule")
+}
+
+func TestMapperRemapMidWithoutChildEdges(t *testing.T) {
+	f := makeMapperMidFixture("prepend", mapperMidTestRule)
+	f.dss = []DeliveryServiceServer{}
+	txt := f.remapText(t, f.mid, f.servers)
+	assertNotContains(t, txt, "### Mapper ###", "did not expect Mid lines without child Edges")
 }
 
 func TestMapperRemapMidNoServers(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
 	txt := f.remapText(t, f.mid, nil)
-	if strings.Contains(txt, "### Mapper ###") {
-		t.Errorf("did not expect Mid mapper lines without a server list, actual: %s", txt)
-	}
+	assertNotContains(t, txt, "### Mapper ###", "did not expect Mid lines without a server list")
 }

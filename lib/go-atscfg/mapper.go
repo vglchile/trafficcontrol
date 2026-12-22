@@ -325,3 +325,76 @@ func mapperChildEdges(mid *Server, servers []Server, cacheGroups map[tc.CacheGro
 	sort.Slice(children, func(i, j int) bool { return *children[i].HostName < *children[j].HostName })
 	return children
 }
+
+// uniqueMapperParents returns the parents in the order given, without duplicates: only the first occurrence of each
+// host:port is kept. For example, a backup that is the same host as the origin is only listed once.
+func uniqueMapperParents(parents []string) []string {
+	seen := map[string]struct{}{}
+	unique := make([]string, 0, len(parents))
+	for _, p := range parents {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		key := strings.ToLower(p)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		unique = append(unique, p)
+	}
+	return unique
+}
+
+// mapperEdgeHasMidParents returns whether the Edge has Mid parents: REPORTED or ONLINE Mid caches in its CDN, in its
+// cachegroup's parent or secondary parent cachegroup. parent.config and remap.config both use this, so they agree on
+// whether the Edge sends mapper requests to its Mids.
+func mapperEdgeHasMidParents(edge *Server, servers []Server, cacheGroups map[tc.CacheGroupName]tc.CacheGroupNullable) bool {
+	if edge == nil || isMidServer(edge) || edge.Cachegroup == nil || edge.CDNName == nil {
+		return false
+	}
+	cg, ok := cacheGroups[tc.CacheGroupName(*edge.Cachegroup)]
+	if !ok {
+		return false
+	}
+	parentCGs := map[string]struct{}{}
+	if cg.ParentName != nil && *cg.ParentName != "" {
+		parentCGs[*cg.ParentName] = struct{}{}
+	}
+	if cg.SecondaryParentName != nil && *cg.SecondaryParentName != "" {
+		parentCGs[*cg.SecondaryParentName] = struct{}{}
+	}
+	for _, sv := range servers {
+		if sv.Cachegroup == nil || sv.CDNName == nil || sv.Status == nil {
+			continue
+		}
+		if !strings.HasPrefix(sv.Type, tc.MidTypePrefix) || *sv.CDNName != *edge.CDNName {
+			continue
+		}
+		if *sv.Status != string(tc.CacheStatusReported) && *sv.Status != string(tc.CacheStatusOnline) {
+			continue
+		}
+		if _, ok := parentCGs[*sv.Cachegroup]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// mapperRuleUsesMids returns whether a mapper rule is split in two stages (Edge -> Mid -> Destination):
+// only "map" rules with BackupIsProxy, on non-topology DSes of an Edge with Mid parents.
+// Other rules keep sending the Edge straight to the destination.
+func mapperRuleUsesMids(rule mapperRule, edgeHasMidParents bool, dsHasTopology bool) bool {
+	return edgeHasMidParents && !dsHasTopology && rule.RuleType == "map" && rule.BackupIsProxy
+}
+
+// mapperOriginURL returns the rule's origin URL with the given scheme, up to (not including) the playlist:
+// '<scheme>://<originFQDN>[:<originPort>]<originPathNoPlaylist>'. Edges with Mid parents remap mapper requests to it
+// with http (Mids only receive http), and Mids map it to itself with the rule's scheme.
+func mapperOriginURL(rule mapperRule, scheme string) (string, error) {
+	originHost := rule.OriginFQDN
+	if rule.OriginPort != "" {
+		originHost += ":" + rule.OriginPort
+	}
+	return appendPathToURL(scheme+"://"+originHost, rule.OriginPathNoPlaylist)
+}

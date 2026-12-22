@@ -286,17 +286,10 @@ func MakeParentDotConfig(
 	dsOrigins, dsOriginWarns := makeDSOrigins(dss, dses, servers)
 	warnings = append(warnings, dsOriginWarns...)
 
-	// VGL Mapper Support: an Edge with Mid parents splits mapper rules in two stages (Edge -> Mid -> Destination).
+	// VGL Mapper Support: an Edge with Mid parents splits mapper rules with BackupIsProxy in two stages (Edge -> Mid -> Destination).
 	serverIsMid := isMidServer(server)
-	edgeHasMidParents := false
-	if !serverIsMid && !cacheIsTopLevel {
-		for _, sv := range cgServers {
-			if strings.HasPrefix(sv.Type, tc.MidTypePrefix) {
-				edgeHasMidParents = true
-				break
-			}
-		}
-	}
+	edgeHasMidParents := mapperEdgeHasMidParents(server, servers, cacheGroups)
+	mapperNoSchemeMatches := []string{} // dest_host+prefix(+suffix) of mapper lines that don't match on scheme
 
 	for _, ds := range dses {
 		if ds.XMLID == nil || *ds.XMLID == "" {
@@ -337,12 +330,13 @@ func MakeParentDotConfig(
 		// }
 
 		// VGL Mapper Support Block: generate additional parent line if this DS matches a mapper rule.
-		// Non-topology DSes on an Edge with Mid parents split the rule in two stages (Edge -> Mid -> Destination):
-		// the Edge sends playlists straight to the insertion ring and everything else to its Mids, and the Mid
-		// (which only writes lines for DSes it has child Edges for) sends to the destination, without playlist rules.
+		// On an Edge with Mid parents, non-topology "map" rules with BackupIsProxy are split in two stages
+		// (Edge -> Mid -> Destination). The Edge remaps those requests to the rule's origin over http, sends
+		// playlists straight to the insertion ring and everything else to its Mids. The Mid (which only writes lines
+		// for DSes it has child Edges for, and only for those rules) sends to the backups, without playlist rules.
+		// Lines for those rules match on the origin host and don't match on scheme: the remapped request is always http.
 		rules, ok := mapperRules[*ds.XMLID]
 		dsHasTopology := ds.Topology != nil && *ds.Topology != ""
-		mapperEdgeToMid := edgeHasMidParents && !dsHasTopology
 		if ok && serverIsMid && (dsHasTopology || len(mapperChildEdges(server, servers, cacheGroups, dss, *ds.ID)) == 0) {
 			ok = false
 		}
@@ -352,6 +346,11 @@ func MakeParentDotConfig(
 				if rule.RuleType == "redirect" {
 					continue // No rule should be applied to parent.config if the rule type is "redirect".
 				}
+				if serverIsMid && !rule.BackupIsProxy {
+					continue // Mids only complete the route for rules that are split in two stages.
+				}
+				// Rules split in two stages, on the Edge (to the Mids) and on the Mid (to the destination).
+				twoStage := serverIsMid || mapperRuleUsesMids(rule, edgeHasMidParents, dsHasTopology)
 				if rule.OriginPort == "" && rule.OriginScheme == "http" {
 					rule.OriginPort = "80"
 				} else if rule.OriginPort == "" && rule.OriginScheme == "https" {
@@ -366,9 +365,30 @@ func MakeParentDotConfig(
 				} else {
 					prefixLineNoPlaylist = ""
 				}
+
+				destHost := mapperDestDomain
+				schemeLine := " scheme=" + rule.RequestScheme
+				if twoStage {
+					destHost = rule.OriginFQDN
+					schemeLine = ""
+				}
+				// Without scheme, rules that only differ in scheme (e.g. http and https for the same path) match the
+				// same requests. ATS uses the first matching line, so only the first is kept, like in remap.config.
+				noSchemeLineExists := func(match string) bool {
+					if !twoStage {
+						return false
+					}
+					if mappingExists(mapperNoSchemeMatches, match) {
+						warnings = append(warnings, "mapper parent rule for '"+match+"' already exists, skipping rule for origin '"+rule.OriginFQDN+":"+rule.OriginPort+"'")
+						return true
+					}
+					mapperNoSchemeMatches = append(mapperNoSchemeMatches, match)
+					return false
+				}
+
 				// if rule.Insertion && (rule.OriginPath != rule.OriginPathNoPlaylist) {
 				if rule.Insertion && !serverIsMid {
-					insertionParent := strings.Join(rule.InsertionRing, ",")
+					insertionParent := strings.Join(uniqueMapperParents(rule.InsertionRing), ",")
 					insertionProxySuffix := ""
 					if !rule.InserterIsProxy {
 						insertionProxySuffix = "\" go_direct=false parent_is_proxy=false"
@@ -377,28 +397,45 @@ func MakeParentDotConfig(
 						// This behavior depends on a round_robin option. It will be enabled in a future version of Mapper.
 						// insertionProxySuffix = "\" secondary_parent=\"" + rule.OriginFQDN + ":" + rule.OriginPort + "\" secondary_mode=2 go_direct=false parent_is_proxy=true"
 					}
-					mapperLine := "dest_host=" + mapperDestDomain + prefixLineNoPlaylist + " suffix=.m3u8" + " scheme=" + rule.RequestScheme + " parent=\"" + insertionParent + insertionProxySuffix
-					// mapperLine += "url_regex=" + "m3u8" + " path=" + rule.OriginPathNoPlaylist + " scheme=https parent=\"" + insertionParent + "\" secondary_parent=\"" + rule.OriginFQDN + ":" + rule.OriginPort + "\" secondary_mode=2 go_direct=true" + insertionProxySuffix + "\n"
-					if !mappingExists(mapperParentRawLines, mapperLine) {
-						mapperParentRawLines = append(mapperParentRawLines, mapperLine)
-						mapperTextArr = append(mapperTextArr, mapperLine+"\n")
-					} else {
-						warnings = append(warnings, "mapper parent rule '"+mapperLine+"' already exists, skipping to avoid overlap with mapper parent config rules")
+					match := "dest_host=" + destHost + prefixLineNoPlaylist + " suffix=.m3u8"
+					if !noSchemeLineExists(match) {
+						mapperLine := match + schemeLine + " parent=\"" + insertionParent + insertionProxySuffix
+						// mapperLine += "url_regex=" + "m3u8" + " path=" + rule.OriginPathNoPlaylist + " scheme=https parent=\"" + insertionParent + "\" secondary_parent=\"" + rule.OriginFQDN + ":" + rule.OriginPort + "\" secondary_mode=2 go_direct=true" + insertionProxySuffix + "\n"
+						if !mappingExists(mapperParentRawLines, mapperLine) {
+							mapperParentRawLines = append(mapperParentRawLines, mapperLine)
+							mapperTextArr = append(mapperTextArr, mapperLine+"\n")
+						} else {
+							warnings = append(warnings, "mapper parent rule '"+mapperLine+"' already exists, skipping to avoid overlap with mapper parent config rules")
+						}
 					}
 				}
+
+				match := "dest_host=" + destHost + prefixLineNoPlaylist
+				if noSchemeLineExists(match) {
+					continue
+				}
 				mapperLine := ""
-				if mapperEdgeToMid {
-					// Mid parents are proxies, so parent_is_proxy keeps its default (true).
+				if twoStage && !serverIsMid {
+					// Mid parents are proxies, so parent_is_proxy=true is written explicitly.
+					// Mapper lines use round_robin=strict. ATS only uses secondary_parent with consistent_hash, so it is
+					// left out: parent= holds the primary parent cachegroup's Mids (or the secondary's, if it has none).
 					parents, secondaryParents, parentWarns := getParentStrs(&ds, dsRequiredCapabilities, parentInfos[deliveryServicesAllParentsKey], atsMajorVer, dsParams.TryAllPrimariesBeforeSecondary)
 					warnings = append(warnings, parentWarns...)
-					mapperLine = "dest_host=" + mapperDestDomain + prefixLineNoPlaylist + " scheme=" + rule.RequestScheme + " " + parents + secondaryParents + " round_robin=consistent_hash go_direct=false"
+					if secondaryParents != "" {
+						warnings = append(warnings, "mapper parent rule for ds '"+*ds.XMLID+"' uses round_robin=strict, secondary parents are not used")
+					}
+					mapperLine = match + " " + parents + " round_robin=strict go_direct=false parent_is_proxy=true"
+				} else if serverIsMid {
+					// Mids complete the route to the rule's destination through the mapper backups, with duplicate
+					// parents removed. The Mid is the last proxy hop, so its parents are treated as origins.
+					mapperLine = match + " parent=\"" + strings.Join(uniqueMapperParents(rule.Backups), ",") + "\" round_robin=strict go_direct=false parent_is_proxy=false"
 				} else {
-					backupParent := strings.Join(rule.Backups, ",")
+					backupParent := strings.Join(uniqueMapperParents(rule.Backups), ",")
 					backupProxySuffix := ""
 					if !rule.BackupIsProxy {
 						backupProxySuffix = " parent_is_proxy=false"
 					}
-					mapperLine = "dest_host=" + mapperDestDomain + prefixLineNoPlaylist + " scheme=" + rule.RequestScheme + " parent=\"" + backupParent + "\" go_direct=false" + backupProxySuffix + ignoreSelfDetect
+					mapperLine = match + schemeLine + " parent=\"" + backupParent + "\" go_direct=false" + backupProxySuffix + ignoreSelfDetect
 				}
 				// mapperLine += "dest_host=" + rule.OriginFQDN + prefixLineNoPlaylist + " scheme=https parent=\"" + backupParent + "\" go_direct=true" + backupProxySuffix + ignoreSelfDetect + "\n"
 				if !mappingExists(mapperParentRawLines, mapperLine) {

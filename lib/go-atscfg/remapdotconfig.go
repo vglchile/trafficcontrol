@@ -126,7 +126,7 @@ func MakeRemapDotConfig(
 	if tc.CacheTypeFromString(server.Type) == tc.CacheTypeMid {
 		txt, typeWarns, err = getServerConfigRemapDotConfigForMid(atsMajorVersion, dsProfilesConfigParams, dses, dsRegexes, hdr, server, nameTopologies, cacheGroups, serverCapabilities, dsRequiredCapabilities)
 		if err == nil {
-			mapperTxt, mapperWarns, mapperErr := getMidMapperRemapLines(atsMajorVersion, dsProfilesConfigParams, dses, dsRegexes, server, opt.Servers, dss, cacheGroups, cdnDomain, mapperMode, mapperRules)
+			mapperTxt, mapperWarns, mapperErr := getMidMapperRemapLines(atsMajorVersion, dsProfilesConfigParams, dses, server, opt.Servers, dss, cacheGroups, mapperMode, mapperRules)
 			typeWarns = append(typeWarns, mapperWarns...)
 			err = mapperErr
 			if mapperTxt != "" {
@@ -138,7 +138,7 @@ func MakeRemapDotConfig(
 			}
 		}
 	} else {
-		txt, typeWarns, err = getServerConfigRemapDotConfigForEdge(dsProfilesConfigParams, serverPackageParamData, dses, dsRegexes, atsMajorVersion, hdr, server, nameTopologies, cacheGroups, serverCapabilities, dsRequiredCapabilities, cdnDomain, mapperMode, mapperRules)
+		txt, typeWarns, err = getServerConfigRemapDotConfigForEdge(dsProfilesConfigParams, serverPackageParamData, dses, dsRegexes, atsMajorVersion, hdr, server, nameTopologies, cacheGroups, serverCapabilities, dsRequiredCapabilities, cdnDomain, mapperMode, mapperRules, opt.Servers)
 	}
 	warnings = append(warnings, typeWarns...)
 	if err != nil {
@@ -340,20 +340,20 @@ func getServerConfigRemapDotConfigForMid(
 }
 
 // getMidMapperRemapLines returns the mapper remap lines for a Mid, any warnings, and any error.
-// Mapper rules on an Edge with Mid parents are split in two stages (Edge -> Mid -> Destination). The Edge forwards
-// non-playlist requests with its own mapper host '<edgeHost>.<xmlid>.<cdnDomain>', so the Mid maps each child Edge's
-// mapper host to its own '<midHost>.<xmlid>.<cdnDomain>', which its parent.config then sends to the destination.
-// Only non-topology DSes and "map" type rules are handled; Mids get no playlist-specific rules.
+// Mapper rules on an Edge with Mid parents are split in two stages (Edge -> Mid -> Destination). The Mid maps the
+// rule's origin to itself, 'map http://<originFQDN>[:<originPort>]<path> <scheme>://<originFQDN>[:<originPort>]<path>'
+// (the source is always http, Mids only receive http), which its parent.config then sends to the destination
+// with 'dest_host=<originFQDN>'.
+// Lines are only written for DSes that have child Edges of this Mid assigned, like the Mid's mapper parent.config lines.
+// Only non-topology DSes and "map" type rules with BackupIsProxy are handled; Mids get no playlist-specific rules.
 func getMidMapperRemapLines(
 	atsMajorVersion int,
 	profilesConfigParams map[int][]tc.Parameter,
 	dses []DeliveryService,
-	dsRegexes map[tc.DeliveryServiceName][]tc.DeliveryServiceRegex,
 	server *Server,
 	servers []Server,
 	dss []DeliveryServiceServer,
 	cacheGroups map[tc.CacheGroupName]tc.CacheGroupNullable,
-	cdnDomain string,
 	mapperMode string,
 	mapperRules map[string][]mapperRule,
 ) (string, []string, error) {
@@ -363,21 +363,14 @@ func getMidMapperRemapLines(
 		return "", warnings, nil
 	}
 
-	rawLines := []string{}
+	rawFroms := []string{}
 	text := ""
 	for _, ds := range dses {
 		rules, ok := mapperRules[*ds.XMLID]
 		if !ok || *ds.Topology != "" || *ds.Type == tc.DSTypeAnyMap {
 			continue
 		}
-		children := mapperChildEdges(server, servers, cacheGroups, dss, *ds.ID)
-		if len(children) == 0 {
-			continue
-		}
-		regexes := dsRegexes[tc.DeliveryServiceName(*ds.XMLID)]
-		midFQDNs, err := getDSRequestFQDNs(&ds, regexes, server, cdnDomain)
-		if err != nil {
-			warnings = append(warnings, "error getting ds '"+*ds.XMLID+"' mid mapper request fqdns, skipping! Error: "+err.Error())
+		if len(mapperChildEdges(server, servers, cacheGroups, dss, *ds.ID)) == 0 {
 			continue
 		}
 		var dsConfigParamsMap map[string][]tc.Parameter
@@ -385,50 +378,34 @@ func getMidMapperRemapLines(
 			dsConfigParamsMap = classifyConfigParams(profilesConfigParams[*ds.ProfileID])
 		}
 
-		for _, child := range children {
-			child := child
-			childFQDNs, err := getDSRequestFQDNs(&ds, regexes, &child, cdnDomain)
+		for _, rule := range rules {
+			if rule.RuleType != "map" || !rule.BackupIsProxy {
+				continue // only "map" rules with BackupIsProxy are split in two stages, the Edge handles the others
+			}
+			// Mids only receive http: the remap source is always http, and the target keeps the rule's scheme,
+			// so the Mid reaches the destination the way the Edge did before.
+			// The legacy short format has no request scheme (the Edge accepts both), so the origin's is used.
+			destScheme := rule.RequestScheme
+			if rule.LegacyShortFormat || destScheme == "" {
+				destScheme = rule.OriginScheme
+			}
+			mapFrom, err := mapperOriginURL(rule, "http")
 			if err != nil {
-				warnings = append(warnings, "error getting ds '"+*ds.XMLID+"' request fqdns for child edge '"+*child.HostName+"', skipping! Error: "+err.Error())
+				return "", warnings, errors.New("adding origin URL path to mid mapper remap source: " + err.Error())
+			}
+			mapTo, err := mapperOriginURL(rule, destScheme)
+			if err != nil {
+				return "", warnings, errors.New("adding origin URL path to mid mapper remap target: " + err.Error())
+			}
+			if mappingExists(rawFroms, mapFrom) {
+				// ATS uses the first matching rule, so a second line with the same source would never be used.
+				warnings = append(warnings, "mid mapper remap source '"+mapFrom+"' already exists, skipping rule for '"+mapTo+"'")
 				continue
 			}
-			if len(childFQDNs) != len(midFQDNs) {
-				warnings = append(warnings, "ds '"+*ds.XMLID+"' request fqdns for child edge '"+*child.HostName+"' do not match the mid's, skipping!")
-				continue
-			}
-			for i, childFQDN := range childFQDNs {
-				for _, rule := range rules {
-					if rule.RuleType != "map" {
-						continue // redirect rules are answered by the Edge, they never reach the Mid
-					}
-					requestSchemes := []string{rule.RequestScheme}
-					if rule.LegacyShortFormat {
-						requestSchemes = []string{"http", "https"}
-					}
-					for _, requestScheme := range requestSchemes {
-						portStr := ""
-						if !rule.LegacyShortFormat && rule.RequestPort != "" {
-							portStr = ":" + rule.RequestPort
-						}
-						mapFrom, err := appendPathToURL(requestScheme+"://"+childFQDN+portStr, rule.OriginPathNoPlaylist)
-						if err != nil {
-							return "", warnings, errors.New("adding origin URL path to mid mapper remap source: " + err.Error())
-						}
-						mapTo, err := appendPathToURL(requestScheme+"://"+midFQDNs[i]+portStr, rule.OriginPathNoPlaylist)
-						if err != nil {
-							return "", warnings, errors.New("adding origin URL path to mid mapper remap target: " + err.Error())
-						}
-						line, lineWarns := buildMidMapperRemapLine(atsMajorVersion, ds, mapFrom, mapTo, dsConfigParamsMap)
-						warnings = append(warnings, lineWarns...)
-						if mappingExists(rawLines, line) {
-							warnings = append(warnings, "mid mapper rule '"+line+"' already exists, skipping")
-							continue
-						}
-						rawLines = append(rawLines, line)
-						text += line + "\n"
-					}
-				}
-			}
+			rawFroms = append(rawFroms, mapFrom)
+			line, lineWarns := buildMidMapperRemapLine(atsMajorVersion, ds, mapFrom, mapTo, dsConfigParamsMap)
+			warnings = append(warnings, lineWarns...)
+			text += line + "\n"
 		}
 	}
 	return text, warnings, nil
@@ -479,8 +456,10 @@ func getServerConfigRemapDotConfigForEdge(
 	cdnDomain string,
 	mapperMode string,
 	mapperRules map[string][]mapperRule, // map[XMLID][]mapperRule
+	servers []Server, // used to find whether this Edge has Mid parents
 ) (string, []string, error) {
 	warnings := []string{}
+	edgeHasMidParents := mapperEdgeHasMidParents(server, servers, cacheGroups)
 	mapperMapRawLines := []string{}
 	mapperRedirectRawLines := []string{}
 	mapDuplicateWarnings := []string{}
@@ -596,9 +575,15 @@ func getServerConfigRemapDotConfigForEdge(
 						if err != nil {
 							return "", warnings, errors.New("adding origin URL path to remap source '" + mapFromNoPlaylist + "': " + err.Error() + " Skipping...")
 						}
-						// Hardcoded for now
 						targetUrl := ""
-						if *ds.XMLID == "mabr" || *ds.XMLID == "rd" {
+						if mapperRuleUsesMids(rule, edgeHasMidParents, *ds.Topology != "") {
+							// Split in two stages (Edge -> Mid -> Destination): the Edge remaps to the rule's origin over
+							// http (Mids only receive http), which its parent.config sends to the Mids.
+							targetUrl, err = mapperOriginURL(rule, "http")
+							if err != nil {
+								return "", warnings, errors.New("adding origin URL path to mapper remap target: " + err.Error() + " Skipping...")
+							}
+						} else if *ds.XMLID == "mabr" || *ds.XMLID == "rd" { // Hardcoded for now
 							targetUrl, err = appendPathToURL(rule.OriginURL, rule.OriginPathNoPlaylist)
 							if err != nil {
 								return "", warnings, errors.New("adding origin URL path to remap source '" + targetUrl + "': " + err.Error() + " Skipping...")
