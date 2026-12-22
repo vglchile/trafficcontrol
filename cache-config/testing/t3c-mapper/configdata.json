@@ -1,0 +1,263 @@
+{
+  "_comment": "The t3c-generate input shared by every cache of the Mapper test. The test sets 'server' to each cache in 'servers' in turn, and the 'mapper_map' Parameter's value to the contents of mapper_rules.config.",
+  "servers": [
+    {
+      "cachegroup": "ATS-EDGE",
+      "cachegroupId": 1,
+      "cdnId": 1,
+      "cdnName": "mapper-cdn",
+      "domainName": "cdn.t3c.invalid",
+      "hostName": "ats-edge-1",
+      "httpsPort": 443,
+      "id": 1,
+      "profile": "ATS_EDGE",
+      "profileId": 1,
+      "status": "REPORTED",
+      "statusId": 1,
+      "tcpPort": 80,
+      "type": "EDGE",
+      "typeId": 1,
+      "interfaces": [
+        {
+          "name": "eth0",
+          "ipAddresses": [
+            {
+              "address": "192.0.2.11/24",
+              "gateway": "192.0.2.1",
+              "serviceAddress": true
+            }
+          ],
+          "maxBandwidth": null,
+          "monitor": true,
+          "mtu": 1500,
+          "routerHostName": "",
+          "routerPortName": ""
+        }
+      ]
+    },
+    {
+      "cachegroup": "ATS-EDGE",
+      "cachegroupId": 1,
+      "cdnId": 1,
+      "cdnName": "mapper-cdn",
+      "domainName": "cdn.t3c.invalid",
+      "hostName": "ats-edge-2",
+      "httpsPort": 443,
+      "id": 2,
+      "profile": "ATS_EDGE",
+      "profileId": 1,
+      "status": "REPORTED",
+      "statusId": 1,
+      "tcpPort": 80,
+      "type": "EDGE",
+      "typeId": 1,
+      "interfaces": [
+        {
+          "name": "eth0",
+          "ipAddresses": [
+            {
+              "address": "192.0.2.12/24",
+              "gateway": "192.0.2.1",
+              "serviceAddress": true
+            }
+          ],
+          "maxBandwidth": null,
+          "monitor": true,
+          "mtu": 1500,
+          "routerHostName": "",
+          "routerPortName": ""
+        }
+      ]
+    },
+    {
+      "cachegroup": "ATS-MID",
+      "cachegroupId": 2,
+      "cdnId": 1,
+      "cdnName": "mapper-cdn",
+      "domainName": "cdn.t3c.invalid",
+      "hostName": "ats-mid-1",
+      "httpsPort": 443,
+      "id": 3,
+      "profile": "ATS_MID",
+      "profileId": 2,
+      "status": "REPORTED",
+      "statusId": 1,
+      "tcpPort": 80,
+      "type": "MID",
+      "typeId": 2,
+      "interfaces": [
+        {
+          "name": "eth0",
+          "ipAddresses": [
+            {
+              "address": "192.0.2.21/24",
+              "gateway": "192.0.2.1",
+              "serviceAddress": true
+            }
+          ],
+          "maxBandwidth": null,
+          "monitor": true,
+          "mtu": 1500,
+          "routerHostName": "",
+          "routerPortName": ""
+        }
+      ]
+    },
+    {
+      "cachegroup": "ATS-MID",
+      "cachegroupId": 2,
+      "cdnId": 1,
+      "cdnName": "mapper-cdn",
+      "domainName": "cdn.t3c.invalid",
+      "hostName": "ats-mid-2",
+      "httpsPort": 443,
+      "id": 4,
+      "profile": "ATS_MID",
+      "profileId": 2,
+      "status": "REPORTED",
+      "statusId": 1,
+      "tcpPort": 80,
+      "type": "MID",
+      "typeId": 2,
+      "interfaces": [
+        {
+          "name": "eth0",
+          "ipAddresses": [
+            {
+              "address": "192.0.2.22/24",
+              "gateway": "192.0.2.1",
+              "serviceAddress": true
+            }
+          ],
+          "maxBandwidth": null,
+          "monitor": true,
+          "mtu": 1500,
+          "routerHostName": "",
+          "routerPortName": ""
+        }
+      ]
+    }
+  ],
+  "cache_groups": [
+    {
+      "id": 1,
+      "name": "ATS-EDGE",
+      "shortName": "ats-edge",
+      "latitude": 0.0,
+      "longitude": 0.0,
+      "fallbackToClosest": true,
+      "typeName": "EDGE_LOC",
+      "typeId": 1,
+      "parentCachegroupName": "ATS-MID",
+      "parentCachegroupId": 2
+    },
+    {
+      "id": 2,
+      "name": "ATS-MID",
+      "shortName": "ats-mid",
+      "latitude": 0.0,
+      "longitude": 0.0,
+      "fallbackToClosest": true,
+      "typeName": "MID_LOC",
+      "typeId": 2
+    }
+  ],
+  "cdn": {
+    "name": "mapper-cdn",
+    "domainName": "mapper.t3c.invalid",
+    "dnssecEnabled": false
+  },
+  "global_parameters": [
+    {
+      "configFile": "global",
+      "name": "tm.url",
+      "value": "https://to.t3c.invalid",
+      "secure": false,
+      "profiles": [
+        "GLOBAL"
+      ]
+    }
+  ],
+  "server_parameters": [
+    {
+      "configFile": "package",
+      "name": "trafficserver",
+      "value": "10.2.1",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE",
+        "ATS_MID"
+      ]
+    },
+    {
+      "configFile": "vgl_mapper.config",
+      "name": "mapper_mode",
+      "value": "prepend",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE",
+        "ATS_MID"
+      ]
+    },
+    {
+      "configFile": "mapper_rules.config",
+      "name": "mapper_map",
+      "value": "REPLACED BY THE TEST WITH mapper_rules.config",
+      "secure": false,
+      "profiles": [
+        "ATS_EDGE",
+        "ATS_MID"
+      ]
+    }
+  ],
+  "delivery_services": [
+    {
+      "id": 10,
+      "xmlId": "ds-media",
+      "displayName": "ds-media",
+      "active": true,
+      "type": "HTTP",
+      "typeId": 10,
+      "cdnId": 1,
+      "cdnName": "mapper-cdn",
+      "dscp": 0,
+      "protocol": 0,
+      "qstringIgnore": 0,
+      "rangeRequestHandling": 0,
+      "orgServerFqdn": "http://ds-origin.t3c.invalid",
+      "routingName": "ds-media",
+      "multiSiteOrigin": false,
+      "edgeHeaderRewrite": "set-header X-T3C-Mapper ds-media",
+      "remapText": "@plugin=maxmind_acl.so @pparam=/opt/trafficserver/etc/trafficserver/maxmind.yaml",
+      "profileId": 20,
+      "profileName": "DS_MEDIA",
+      "tenantId": 1
+    }
+  ],
+  "delivery_service_servers": [
+    {
+      "s": 1,
+      "d": 10
+    },
+    {
+      "s": 2,
+      "d": 10
+    }
+  ],
+  "delivery_service_regexes": [
+    {
+      "dsName": "ds-media",
+      "regexes": [
+        {
+          "type": "HOST_REGEXP",
+          "setNumber": 0,
+          "pattern": ".*\\.ds-media\\..*"
+        }
+      ]
+    }
+  ],
+  "traffic_ops_url": "https://to.t3c.invalid",
+  "traffic_ops_addresses": [
+    "192.0.2.1"
+  ]
+}

@@ -1,0 +1,83 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Tests the mapper rules (vgl_mapper.config 'mapper_mode' and mapper_rules.config 'mapper_map' Parameters) on an Edge
+# cache group whose parent is a Mid cache group, Edge -> Mid -> destination:
+#
+#  - the mapper unit tests of lib/go-atscfg, and
+#  - t3c-generate, built from this checkout, run on the fixture in cache-config/testing/t3c-mapper for two Edges and
+#    two Mids: their remap.config and parent.config must be exactly the files in its expected/ directory.
+#    See .github/scripts/test_t3c_mapper.sh.
+#
+# No ATS or Traffic Ops is needed: the fixture is the data t3c-request would get, and the ATS version comes from it.
+
+name: Mapper
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'cache-config/**'
+      - 'lib/go-atscfg/**'
+      - '.github/workflows/test_t3c_mapper.yml'
+      - '.github/scripts/test_t3c_mapper.sh'
+  push:
+    branches:
+      - 'feat/t3c**'
+      - 'upgrade/t3c**'
+
+permissions:
+  contents: read
+
+jobs:
+
+  mapper:
+    name: Mapper rules, Edge -> Mid -> destination
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Get the Go version
+      id: go
+      run: echo "version=$(cat GO_VERSION)" >> "${GITHUB_OUTPUT}"
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ steps.go.outputs.version }}
+
+    # The committed vendor/ is incomplete on purpose: .gitignore excludes vendor/golang.org/, so it must be regenerated.
+    - name: Vendor the dependencies
+      run: go mod vendor
+
+    # Only the mapper tests: lib/go-atscfg has older tests which already fail (ip_allow, parent, remap, and the older
+    # TestMake*Mapper* ones).
+    - name: Mapper unit tests
+      run: go test -mod=vendor ./lib/go-atscfg/ -run '^(TestMapper|TestUniqueMapperParents)' -v
+
+    - name: Build t3c-generate
+      env:
+        CGO_ENABLED: "0"
+      run: |
+        mkdir -p dist
+        go build -mod=vendor -o dist/t3c-generate ./cache-config/t3c-generate
+
+    - name: Test the generated remap.config and parent.config
+      if: ${{ !cancelled() }}
+      run: bash .github/scripts/test_t3c_mapper.sh dist/t3c-generate

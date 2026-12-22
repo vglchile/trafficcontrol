@@ -27,6 +27,7 @@
 [![Documentation Status](https://readthedocs.org/projects/traffic-control-cdn/badge/?version=latest)](http://traffic-control-cdn.readthedocs.io/en/latest/?badge=latest)
 [![Build ATS 10 | el8 and el9](https://github.com/vglchile/trafficcontrol/actions/workflows/build_ats_10.yml/badge.svg)](https://github.com/vglchile/trafficcontrol/actions/workflows/build_ats_10.yml)
 [![Build ATS 9 | el8 and el9](https://github.com/vglchile/trafficcontrol/actions/workflows/build_ats_9.yml/badge.svg)](https://github.com/vglchile/trafficcontrol/actions/workflows/build_ats_9.yml)
+[![Mapper](https://github.com/vglchile/trafficcontrol/actions/workflows/test_t3c_mapper.yml/badge.svg)](https://github.com/vglchile/trafficcontrol/actions/workflows/test_t3c_mapper.yml)
 
 # Apache Traffic Control
 Apache Traffic Control is an Open Source implementation of a Content Delivery Network.
