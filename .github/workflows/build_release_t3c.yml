@@ -48,6 +48,8 @@ jobs:
     needs: [mapper, ats]
     runs-on: ubuntu-latest
     strategy:
+      # Each EL version is built to the end, so one run shows every problem. The release still needs both.
+      fail-fast: false
       matrix:
         el: ["8", "9"]
 

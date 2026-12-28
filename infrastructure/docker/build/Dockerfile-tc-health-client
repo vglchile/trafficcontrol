@@ -27,7 +27,11 @@ MAINTAINER dev@trafficcontrol.apache.org
 VOLUME /trafficcontrol
 
 ### Common for all sub-component builds
-RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-* && \
+# Rocky Linux 9 also ships post-quantum (PQC, OpenPGP v6) keys, which its rpm can't import yet: skip only those.
+RUN for key in /etc/pki/rpm-gpg/RPM-GPG-KEY-*; do \
+		case "$key" in *-PQC-*) continue ;; esac; \
+		rpm --import "$key" || exit 1; \
+	done && \
 	rpm --import "https://dl.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-${RHEL_VERSION%%.*}" && \
 	yum -y update ca-certificates && \
 	yum -y install \
