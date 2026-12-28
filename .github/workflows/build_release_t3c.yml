@@ -1,0 +1,159 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Builds the t3c (cache-config) RPMs for EL8 and EL9 and publishes them as one release, run by hand.
+# Nothing is built unless every test passes, and nothing is released unless both RPMs install and run.
+#
+#  1. mapper, ats:  the 'Mapper' workflow (test_t3c_mapper.yml) and the 'Test t3c on ATS' workflow (test_t3c_ats.yml),
+#                   in parallel: unit tests, gofmt and go vet, the mapper's remap.config and parent.config, t3c on
+#                   ATS 9 and ATS 10 on EL8 and EL9, and the ATS 9 -> 10 upgrade.
+#  2. build:        the RPM for EL8 and for EL9, with the repository's own builder (./pkg -8 / -9, cache-config_build).
+#  3. install-test: each RPM installed on a fresh Rocky Linux 8 / 9 container, and its binaries run.
+#  4. release:      a release tagged t3c-<VERSION>-<date>, with both RPMs.
+
+name: Build and Release t3c
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  mapper:
+    name: Mapper tests
+    uses: ./.github/workflows/test_t3c_mapper.yml
+
+  ats:
+    name: t3c on ATS tests
+    uses: ./.github/workflows/test_t3c_ats.yml
+
+  build:
+    name: Build the t3c RPM (EL${{ matrix.el }})
+    needs: [mapper, ats]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        el: ["8", "9"]
+
+    steps:
+    # The whole history: the RPM's release number is counted from the commits.
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    # ./pkg calls 'docker-compose', which the runners only have as 'docker compose'.
+    - name: Set up docker-compose
+      run: |
+        printf '#!/bin/sh\nexec docker compose "$@"\n' | sudo tee /usr/local/bin/docker-compose > /dev/null
+        sudo chmod +x /usr/local/bin/docker-compose
+
+    # -b builds the builder image from its Dockerfile, on Rocky Linux ${{ matrix.el }}.
+    - name: Build the RPM
+      env:
+        TC_REPO_IMPORT_PATH: github.com/${{ github.repository }}
+      run: ./pkg -${{ matrix.el }} -v -L -S -b cache-config_build
+
+    - name: Check the RPM was built for EL${{ matrix.el }}
+      run: |
+        ls -l dist/
+        ls dist/trafficcontrol-cache-config-*.el${{ matrix.el }}.*.rpm >/dev/null 2>&1 ||
+          { echo "::error::no trafficcontrol-cache-config .el${{ matrix.el }} RPM in dist/"; exit 1; }
+
+    - name: Upload the RPM
+      uses: actions/upload-artifact@v4
+      with:
+        name: t3c-rpm-el${{ matrix.el }}
+        path: dist/trafficcontrol-cache-config-*.el${{ matrix.el }}.*.rpm
+        if-no-files-found: error
+
+  install-test:
+    name: Install the t3c RPM on Rocky Linux ${{ matrix.el }}
+    needs: build
+    runs-on: ubuntu-latest
+    container: rockylinux:${{ matrix.el }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        el: ["8", "9"]
+
+    steps:
+    - name: Download the RPM
+      uses: actions/download-artifact@v4
+      with:
+        name: t3c-rpm-el${{ matrix.el }}
+        path: rpms
+
+    - name: Install the RPM
+      run: |
+        ls -l rpms/
+        dnf install -y rpms/*.rpm
+        rpm -qi trafficcontrol-cache-config
+
+    - name: Run the binaries
+      run: |
+        for bin in t3c t3c-apply t3c-check t3c-check-refs t3c-check-reload t3c-diff t3c-generate t3c-preprocess t3c-request t3c-update; do
+          command -v "${bin}" >/dev/null || { echo "::error::${bin} is not installed"; exit 1; }
+        done
+        t3c-generate --version
+        t3c-apply --version
+        t3c --help >/dev/null
+
+  release:
+    name: Publish release
+    needs: install-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Download the RPMs
+      uses: actions/download-artifact@v4
+      with:
+        pattern: t3c-rpm-el*
+        path: rpms
+        merge-multiple: true
+
+    - name: Release metadata
+      id: meta
+      run: |
+        ls -l rpms/
+        version="$(cat VERSION)"
+        echo "version=${version}" >> "${GITHUB_OUTPUT}"
+        echo "tag=t3c-${version}-$(date +"%Y.%m.%d.%H%M")" >> "${GITHUB_OUTPUT}"
+
+    - name: Publish Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ steps.meta.outputs.tag }}
+        name: t3c ${{ steps.meta.outputs.version }} (EL8/EL9) ${{ steps.meta.outputs.tag }}
+        body: |
+          t3c (trafficcontrol-cache-config) ${{ steps.meta.outputs.version }} RPMs, built from `${{ github.sha }}` (branch `${{ github.ref_name }}`).
+          - `.el8` RPM: Rocky/RHEL 8.
+          - `.el9` RPM: Rocky/RHEL 9.
+          Built only after all tests passed: unit tests, Mapper (Edge -> Mid -> destination), and t3c on ATS 9 and ATS 10
+          on EL8 and EL9, with the ATS 9 -> 10 upgrade. Both RPMs were install-tested on fresh Rocky Linux 8 / 9 containers.
+        files: rpms/*.rpm
+        fail_on_unmatched_files: true

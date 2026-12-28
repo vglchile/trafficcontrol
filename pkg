@@ -95,7 +95,7 @@ SIMPLE=0
 list=0
 failure=0
 print_help=0
-while getopts h78abdf:lopqvsSL opt; do
+while getopts h789abdf:lopqvsSL opt; do
 	case $opt in
 		\?)
 			failure=1;
@@ -105,6 +105,9 @@ while getopts h78abdf:lopqvsSL opt; do
 			;;
 		8)
 			RHEL_VERSION=8
+			;;
+		9)
+			RHEL_VERSION=9
 			;;
 		a)
 			all=1
@@ -158,6 +161,7 @@ HELP_TEXT="$(cat <<HELP_TEXT
 Usage: $SELF [options] [projects]
   -7           Build RPMs targeting CentOS 7
   -8           Build RPMs targeting Rocky Linux 8 (default)
+  -9           Build RPMs targeting Rocky Linux 9 (always builds the builder images, as if -b were given)
   -a           Build all projects, including optional ones.
   -b           Build builder Docker images before building projects
   -d           Disable compiler optimizations for debugging.
@@ -194,6 +198,13 @@ if [[ "$list" -eq 1 ]]; then
 fi
 
 shift $((OPTIND-1))
+
+# The published builder images are for EL8 (or EL7), and their tags don't say which, so pulling one for EL9 would build
+# in an EL8 container and label the RPMs el9. Build them from their Dockerfiles instead.
+if [[ "${RHEL_VERSION:-}" == 9 && "$build_images" -eq 0 ]]; then
+	echo 'Note: -9 is set, building the builder images for Rocky Linux 9 (as with -b): there are no published ones.' >&2
+	build_images=1
+fi
 
 # Mark RHEL_VERSION for export
 export RHEL_VERSION;

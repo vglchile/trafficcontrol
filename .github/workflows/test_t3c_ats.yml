@@ -33,6 +33,8 @@ name: Test t3c on ATS
 
 on:
   workflow_dispatch:
+  # So other workflows (e.g. 'Build and Release t3c') can run it first, as a job: uses: ./.github/workflows/test_t3c_ats.yml
+  workflow_call:
   pull_request:
     paths:
       - 'cache-config/**'
