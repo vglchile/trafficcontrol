@@ -426,9 +426,10 @@ func MakeParentDotConfig(
 					}
 					mapperLine = match + " " + parents + " round_robin=strict go_direct=false parent_is_proxy=true"
 				} else if serverIsMid {
-					// Mids complete the route to the rule's destination through the mapper backups, with duplicate
+					// Mids complete the route: the rule's destination first, then the mapper backups, with duplicate
 					// parents removed. The Mid is the last proxy hop, so its parents are treated as origins.
-					mapperLine = match + " parent=\"" + strings.Join(uniqueMapperParents(rule.Backups), ",") + "\" round_robin=strict go_direct=false parent_is_proxy=false"
+					midParents := uniqueMapperParents(append([]string{mapperOriginParent(rule)}, rule.Backups...))
+					mapperLine = match + " parent=\"" + strings.Join(midParents, ";") + "\" round_robin=strict go_direct=false parent_is_proxy=false"
 				} else {
 					backupParent := strings.Join(uniqueMapperParents(rule.Backups), ",")
 					backupProxySuffix := ""

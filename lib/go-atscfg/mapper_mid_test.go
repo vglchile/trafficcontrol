@@ -225,8 +225,8 @@ func TestMapperParentMid(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperMidTestRule)
 	txt := f.parentText(t, f.mid)
 
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:80" round_robin=strict go_direct=false parent_is_proxy=false`+"\n",
-		"expected the Mid line on the origin host to the proxy backups")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="origin.example.net:80;backup.example.net:80" round_robin=strict go_direct=false parent_is_proxy=false`+"\n",
+		"expected the Mid line on the origin host to the destination, then the proxy backups")
 	assertNotContains(t, txt, "suffix=.m3u8", "did not expect playlist lines on a Mid")
 	assertNotContains(t, txt, "scheme=", "did not expect scheme on Mid lines")
 	assertNotContains(t, txt, "mymid0.ds-mapper", "did not expect the Mid's mapper host")
@@ -236,9 +236,25 @@ func TestMapperParentMidHTTPS(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperHTTPSTestRule)
 	txt := f.parentText(t, f.mid)
 
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:443" round_robin=strict go_direct=false parent_is_proxy=false`,
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="origin.example.net:443;backup.example.net:443" round_robin=strict go_direct=false parent_is_proxy=false`,
 		"expected the Mid line for an https rule")
 	assertNotContains(t, txt, "scheme=", "did not expect scheme on Mid lines")
+}
+
+func TestMapperParentMidDestinationIsBackup(t *testing.T) {
+	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net,http://origin.example.net:80 true http://inserter.example.net true false")
+	txt := f.parentText(t, f.mid)
+
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="origin.example.net:80;backup.example.net:80" round_robin=strict`,
+		"expected the destination once, first, when it is also a backup")
+}
+
+func TestMapperParentMidOriginPort(t *testing.T) {
+	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 80 http://origin.example.net:8080/live/channel.m3u8 http://backup.example.net true http://inserter.example.net true false")
+	txt := f.parentText(t, f.mid)
+
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="origin.example.net:8080;backup.example.net:80" round_robin=strict`,
+		"expected the destination with its port")
 }
 
 func TestMapperParentMidBackupNotProxy(t *testing.T) {
@@ -251,7 +267,7 @@ func TestMapperParentMidDuplicateParents(t *testing.T) {
 	f := makeMapperMidFixture("prepend", "0 ds-mapper map 1 80 http://origin.example.net/live/channel.m3u8 http://backup.example.net,http://backup2.example.net,http://backup.example.net:80 true http://inserter.example.net true false")
 	txt := f.parentText(t, f.mid)
 
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:80,backup2.example.net:80" round_robin=strict`,
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="origin.example.net:80;backup.example.net:80;backup2.example.net:80" round_robin=strict`,
 		"expected Mid parents without duplicates")
 }
 
@@ -266,8 +282,8 @@ func TestMapperParentMidNoDuplicatesAcrossSchemes(t *testing.T) {
 	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live "); count != 1 {
 		t.Errorf("expected exactly 1 Mid line for /live, got %d in: %s", count, txt)
 	}
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="backup.example.net:80"`, "expected the first rule's Mid line to be kept")
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/vod parent="backup.example.net:80"`, "expected a Mid line for a different path")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="origin.example.net:80;backup.example.net:80"`, "expected the first rule's Mid line to be kept")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/vod parent="origin.example.net:80;backup.example.net:80"`, "expected a Mid line for a different path")
 
 	// the Mid's remap.config keeps the same (first) rule for the same path
 	remapTxt := f.remapText(t, f.mid, f.servers)

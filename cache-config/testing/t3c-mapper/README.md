@@ -39,7 +39,7 @@ mapper rules, when an Edge cache group's parent is a Mid cache group (Edge -> Mi
 | File | What it is |
 |---|---|
 | `configdata.json` | The `t3cutil.ConfigData` which `t3c-request --get-data=config` would return, without `server`. The test sets `server` to each cache in turn. Both Profiles have the `package` / `trafficserver` (`10.2.1`), `vgl_mapper.config` / `mapper_mode` and `mapper_rules.config` / `mapper_map` Parameters. |
-| `mapper_rules.config` | The value of the `mapper_map` Parameter, one rule per line, as it is in Traffic Ops. The test puts it in `configdata.json`. Here: three `map` rules, no insertion, `BackupIsProxy` true, so each goes Edge -> Mid -> backup. |
+| `mapper_rules.config` | The value of the `mapper_map` Parameter, one rule per line, as it is in Traffic Ops. The test puts it in `configdata.json`. Here: three `map` rules, no insertion, `BackupIsProxy` true, so each goes Edge -> Mid -> the destination, or its backup. |
 | `expected/<host>/<file>` | What `t3c-generate` must make for that cache: exactly that text, apart from the first line (the `DO NOT EDIT - Generated for ...` comment) and trailing blank lines. Each directory is a cache which is tested, and each file in it a file which is checked. |
 
 To change what is tested, edit `mapper_rules.config` and the expected files. To test another cache, add it to

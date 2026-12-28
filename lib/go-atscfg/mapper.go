@@ -388,6 +388,20 @@ func mapperRuleUsesMids(rule mapperRule, edgeHasMidParents bool, dsHasTopology b
 	return edgeHasMidParents && !dsHasTopology && rule.RuleType == "map" && rule.BackupIsProxy
 }
 
+// mapperOriginParent returns the rule's destination as a parent, host:port, with the scheme's default port if the
+// rule's origin URL has none.
+func mapperOriginParent(rule mapperRule) string {
+	port := rule.OriginPort
+	if port == "" {
+		if rule.OriginScheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return rule.OriginFQDN + ":" + port
+}
+
 // mapperOriginURL returns the rule's origin URL with the given scheme, up to (not including) the playlist:
 // '<scheme>://<originFQDN>[:<originPort>]<originPathNoPlaylist>'. Edges with Mid parents remap mapper requests to it
 // with http (Mids only receive http), and Mids map it to itself with the rule's scheme.
