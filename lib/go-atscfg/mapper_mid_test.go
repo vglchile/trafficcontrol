@@ -146,20 +146,21 @@ func TestMapperParentEdgeWithMidParents(t *testing.T) {
 
 	assertContains(t, txt, `dest_host=origin.example.net prefix=/live suffix=.m3u8 parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`+"\n",
 		"expected the playlist line on the origin host, without scheme, to the insertion ring")
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="mymid0.mydomain.example.net:80|0.999;" round_robin=strict go_direct=false parent_is_proxy=true`+"\n",
-		"expected the non-playlist line on the origin host, without scheme, to the Mids")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live scheme=http parent="mymid0.mydomain.example.net:80|0.999;" round_robin=strict go_direct=false parent_is_proxy=true`+"\n",
+		"expected the non-playlist line on the origin host, with the rule's scheme, to the Mids")
 	assertNotContains(t, txt, "myserver.ds-mapper.cdndomain.example", "did not expect the Edge's mapper host")
 	assertNotContains(t, txt, "backup.example.net", "did not expect the backups on an Edge with Mid parents")
-	assertNotContains(t, txt, "scheme=", "did not expect scheme on two-stage lines")
+	assertNotContains(t, txt, "suffix=.m3u8 scheme=", "did not expect scheme on the two-stage playlist line")
+	assertNotContains(t, txt, "ignore_self_detect", "did not expect ignore_self_detect on mapper lines")
 }
 
 func TestMapperParentEdgeWithMidParentsHTTPS(t *testing.T) {
 	f := makeMapperMidFixture("prepend", mapperHTTPSTestRule)
 	txt := f.parentText(t, f.edge)
 
-	assertContains(t, txt, `dest_host=origin.example.net prefix=/live parent="mymid0.mydomain.example.net:80|0.999;" round_robin=strict go_direct=false parent_is_proxy=true`,
-		"expected an https rule to also go to the Mids")
-	assertNotContains(t, txt, "scheme=", "did not expect scheme on two-stage lines: the remapped request is http")
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live scheme=https parent="mymid0.mydomain.example.net:80|0.999;" round_robin=strict go_direct=false parent_is_proxy=true`,
+		"expected an https rule to also go to the Mids, with the rule's scheme")
+	assertNotContains(t, txt, "suffix=.m3u8 scheme=", "did not expect scheme on the two-stage playlist line")
 }
 
 func TestMapperParentEdgeWithMidParentsBackupNotProxy(t *testing.T) {
@@ -169,8 +170,9 @@ func TestMapperParentEdgeWithMidParentsBackupNotProxy(t *testing.T) {
 	// unchanged: straight to the destination, on the Edge's mapper host
 	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live suffix=.m3u8 scheme=http parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`,
 		"expected the playlist line to be unchanged")
-	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false ignore_self_detect=true`,
-		"expected the non-playlist line to go to the backups")
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`+"\n",
+		"expected the non-playlist line to go to the backups, without round_robin")
+	assertNotContains(t, txt, "ignore_self_detect", "did not expect ignore_self_detect on mapper lines")
 	assertNotContains(t, txt, "mymid0.mydomain.example.net:80|0.999;\" round_robin=strict", "did not expect the mapper line to go to the Mids")
 }
 
@@ -179,8 +181,9 @@ func TestMapperParentEdgeWithoutMidParents(t *testing.T) {
 	f.servers[1].Type = "EDGE" // the parent cachegroup holds an Edge, not a Mid
 	txt := f.parentText(t, f.edge)
 
-	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80" go_direct=false ignore_self_detect=true`,
-		"expected the non-playlist line to go to the backups")
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80" go_direct=false`+"\n",
+		"expected the non-playlist line to go to the backups, without round_robin")
+	assertNotContains(t, txt, "ignore_self_detect", "did not expect ignore_self_detect on mapper lines")
 }
 
 func TestMapperParentEdgeMidParentsOffline(t *testing.T) {
@@ -202,8 +205,8 @@ func TestMapperParentEdgeDuplicateParents(t *testing.T) {
 
 	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live suffix=.m3u8 scheme=http parent="inserter.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`,
 		"expected the playlist line without duplicate parents")
-	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false ignore_self_detect=true`,
-		"expected the backup line without duplicate parents")
+	assertContains(t, txt, `dest_host=myserver.ds-mapper.cdndomain.example prefix=/live scheme=http parent="backup.example.net:80,origin.example.net:80" go_direct=false parent_is_proxy=false`+"\n",
+		"expected the backup line without duplicate parents, without round_robin")
 }
 
 func TestMapperParentEdgeNoDuplicatesAcrossSchemes(t *testing.T) {
@@ -213,9 +216,10 @@ func TestMapperParentEdgeNoDuplicatesAcrossSchemes(t *testing.T) {
 	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live suffix=.m3u8 "); count != 1 {
 		t.Errorf("expected exactly 1 playlist line, got %d in: %s", count, txt)
 	}
-	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live parent="); count != 1 {
+	if count := strings.Count(txt, "dest_host=origin.example.net prefix=/live scheme="); count != 1 {
 		t.Errorf("expected exactly 1 non-playlist line, got %d in: %s", count, txt)
 	}
+	assertContains(t, txt, `dest_host=origin.example.net prefix=/live scheme=http parent=`, "expected the first rule's non-playlist line to be kept")
 	assertContains(t, txt, `dest_host=origin.example.net prefix=/live suffix=.m3u8 parent="inserter.example.net:80,origin.example.net:80"`, "expected the first rule's playlist line to be kept")
 }
 

@@ -334,7 +334,8 @@ func MakeParentDotConfig(
 		// (Edge -> Mid -> Destination). The Edge remaps those requests to the rule's origin over http, sends
 		// playlists straight to the insertion ring and everything else to its Mids. The Mid (which only writes lines
 		// for DSes it has child Edges for, and only for those rules) sends to the backups, without playlist rules.
-		// Lines for those rules match on the origin host and don't match on scheme: the remapped request is always http.
+		// Lines for those rules match on the origin host. Only the Edge's line to the Mids matches on scheme (the rule's
+		// request scheme); the Edge's playlist line and the Mid's line don't.
 		rules, ok := mapperRules[*ds.XMLID]
 		dsHasTopology := ds.Topology != nil && *ds.Topology != ""
 		if ok && serverIsMid && (dsHasTopology || len(mapperChildEdges(server, servers, cacheGroups, dss, *ds.ID)) == 0) {
@@ -358,7 +359,6 @@ func MakeParentDotConfig(
 				}
 				// prefixLineWithPlaylist := ""
 				prefixLineNoPlaylist := ""
-				ignoreSelfDetect := " ignore_self_detect=true" // This should later be implemented in Mapper Logics
 				if rule.OriginPath != "" && rule.OriginPath != "/" && rule.OriginPathNoPlaylist != "" && rule.OriginPathNoPlaylist != "/" {
 					// prefixLineWithPlaylist = " prefix=" + rule.OriginPath
 					prefixLineNoPlaylist = " prefix=" + rule.OriginPathNoPlaylist
@@ -416,7 +416,8 @@ func MakeParentDotConfig(
 				}
 				mapperLine := ""
 				if twoStage && !serverIsMid {
-					// Mid parents are proxies, so parent_is_proxy=true is written explicitly.
+					// Mid parents are proxies, so parent_is_proxy=true is written explicitly. The line matches on the rule's
+					// request scheme.
 					// Mapper lines use round_robin=strict. ATS only uses secondary_parent with consistent_hash, so it is
 					// left out: parent= holds the primary parent cachegroup's Mids (or the secondary's, if it has none).
 					parents, secondaryParents, parentWarns := getParentStrs(&ds, dsRequiredCapabilities, parentInfos[deliveryServicesAllParentsKey], atsMajorVer, dsParams.TryAllPrimariesBeforeSecondary)
@@ -424,7 +425,7 @@ func MakeParentDotConfig(
 					if secondaryParents != "" {
 						warnings = append(warnings, "mapper parent rule for ds '"+*ds.XMLID+"' uses round_robin=strict, secondary parents are not used")
 					}
-					mapperLine = match + " " + parents + " round_robin=strict go_direct=false parent_is_proxy=true"
+					mapperLine = match + " scheme=" + rule.RequestScheme + " " + parents + " round_robin=strict go_direct=false parent_is_proxy=true"
 				} else if serverIsMid {
 					// Mids complete the route: the rule's destination first, then the mapper backups, with duplicate
 					// parents removed. The Mid is the last proxy hop, so its parents are treated as origins.
@@ -436,9 +437,8 @@ func MakeParentDotConfig(
 					if !rule.BackupIsProxy {
 						backupProxySuffix = " parent_is_proxy=false"
 					}
-					mapperLine = match + schemeLine + " parent=\"" + backupParent + "\" go_direct=false" + backupProxySuffix + ignoreSelfDetect
+					mapperLine = match + schemeLine + " parent=\"" + backupParent + "\" go_direct=false" + backupProxySuffix
 				}
-				// mapperLine += "dest_host=" + rule.OriginFQDN + prefixLineNoPlaylist + " scheme=https parent=\"" + backupParent + "\" go_direct=true" + backupProxySuffix + ignoreSelfDetect + "\n"
 				if !mappingExists(mapperParentRawLines, mapperLine) {
 					mapperParentRawLines = append(mapperParentRawLines, mapperLine)
 					mapperTextArr = append(mapperTextArr, mapperLine+"\n")
